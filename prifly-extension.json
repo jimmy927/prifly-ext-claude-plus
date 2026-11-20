@@ -1,0 +1,16 @@
+{
+  "id": "claude-plus",
+  "name": "Claude plus",
+  "description": "Private: Claude account rotation for its developer. Moves sessions at a usage limit to the account with the most room.",
+  "version": "0.1.0",
+  "main": "index.ts",
+  "settings": [
+    {
+      "id": "autoMove",
+      "label": "Move sessions at a limit",
+      "description": "When a session stops at a usage limit, continue it on the account with the most room; sessions already waiting move once another account has room. Leave the Accounts dialog's own \"continue on the next account\" off while this is on.",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}

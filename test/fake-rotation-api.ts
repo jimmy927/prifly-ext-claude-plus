@@ -1,0 +1,88 @@
+/**
+ * A fake `api` with what the rotation uses: the accounts, the sessions, the
+ * settings, `onLimitHit`, `continueOn`, `accountChooser` and `status`. What
+ * it was asked is kept to look at.
+ */
+
+import type {
+  AccountChooser,
+  AccountInfo,
+  ContinueOnResult,
+  ExtensionApi,
+  ExtensionLimitHit,
+  ExtensionSession,
+} from "@prifly/extension-api";
+
+export type FakeRotationApi = {
+  api: ExtensionApi;
+  /** Every `continueOn(sessionId, accountId)` call, in order. */
+  moves: { sessionId: string; accountId: string }[];
+  statuses: string[];
+  logs: string[];
+  /** The handler `onLimitHit` was given. */
+  hit: (hit: ExtensionLimitHit) => Promise<void>;
+  chooser: () => AccountChooser | null;
+  /** Accounts and sessions the api answers with; replace them between steps. */
+  accounts: AccountInfo[];
+  sessions: Map<string, Partial<ExtensionSession>>;
+  settings: Record<string, boolean>;
+  /** What `continueOn` answers per account id; ok when absent. */
+  answers: Map<string, ContinueOnResult>;
+  documents: Map<string, unknown>;
+};
+
+export function fakeRotationApi(accounts: AccountInfo[], linked = true): FakeRotationApi {
+  let handler: ((hit: ExtensionLimitHit) => void) | null = null;
+  let chooser: AccountChooser | null = null;
+  const fake: FakeRotationApi = {
+    api: undefined as unknown as ExtensionApi,
+    moves: [],
+    statuses: [],
+    logs: [],
+    hit: async (hit) => {
+      handler?.(hit);
+      // The handler is not awaited by the host: let its moves settle.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+    chooser: () => chooser,
+    accounts,
+    sessions: new Map(),
+    settings: { autoMove: true },
+    answers: new Map(),
+    documents: new Map(),
+  };
+  const base = {
+    features: ["settings", "status", "state"],
+    accounts: () => fake.accounts,
+    session: (id: string) => {
+      const known = fake.sessions.get(id);
+      return known === undefined
+        ? null
+        : ({ id, title: id, cwd: "/x", state: "waiting", ...known } as ExtensionSession);
+    },
+    get settings() {
+      return fake.settings;
+    },
+    onSettings: () => undefined,
+    status: (text: string) => void fake.statuses.push(text),
+    log: (event: string) => void fake.logs.push(event),
+    state: {
+      get: async (name: string) => fake.documents.get(name),
+      set: async (name: string, value: unknown) => void fake.documents.set(name, value),
+    },
+  };
+  const linkedApi = {
+    onLimitHit: (given: (hit: ExtensionLimitHit) => void) => {
+      handler = given;
+    },
+    continueOn: async (sessionId: string, accountId: string) => {
+      fake.moves.push({ sessionId, accountId });
+      return fake.answers.get(accountId) ?? { ok: true };
+    },
+    accountChooser: (given: AccountChooser) => {
+      chooser = given;
+    },
+  };
+  fake.api = { ...base, ...(linked ? linkedApi : {}) } as unknown as ExtensionApi;
+  return fake;
+}
