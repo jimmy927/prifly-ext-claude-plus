@@ -12,11 +12,13 @@ const module: ExtensionModule = extension;
 let stop: (() => void) | undefined;
 afterEach(() => stop?.());
 
+const HOT = account("hot", { five: 100, resetsAt: 9_000, label: "hot" });
 const ACCOUNTS = [
-  account("hot", { five: 100, resetsAt: 9_000, label: "hot" }),
+  HOT,
   account("huboten.odi", { five: 20, week: 30, label: "huboten.odi" }),
   account("other", { five: 60, week: 10, label: "other" }),
 ];
+const WAITS = { kind: "session", resetsAt: 9_000, since: 1, auto: true };
 
 async function activated(fake: FakeRotationApi) {
   stop = (await module.activate(fake.api)) ?? undefined;
@@ -32,7 +34,7 @@ const hit = (sessionId: string, accountId: string) => ({
 
 test("a limit hit continues the session on the account with the most room", async () => {
   const fake = await activated(fakeRotationApi(ACCOUNTS));
-  fake.sessions.set("s1", { title: "fix the bug" });
+  fake.sessions.set("s1", { title: "fix the bug", accountId: "hot" });
   await fake.hit(hit("s1", "hot"));
   expect(fake.moves).toEqual([{ sessionId: "s1", accountId: "huboten.odi" }]);
   expect(fake.statuses.at(-1)).toBe(`Moved 'fix the bug' to huboten.odi at ${clock(Date.now())}`);
@@ -48,29 +50,46 @@ test("with auto-move off a limit hit does nothing", async () => {
 });
 
 test("a hit moves nothing when no other account has room", async () => {
-  const fake = await activated(
-    fakeRotationApi([ACCOUNTS[0] ?? account("x"), account("full", { five: 90 })]),
-  );
-  fake.sessions.set("s1", { title: "t" });
+  const fake = await activated(fakeRotationApi([HOT, account("full", { five: 90 })]));
+  fake.sessions.set("s1", { title: "t", accountId: "hot" });
   await fake.hit(hit("s1", "hot"));
   expect(fake.moves).toEqual([]);
   expect(fake.statuses.at(-1)).toContain("no account has room");
 });
 
-test("an account the host refuses is passed over for the next one", async () => {
-  const fake = fakeRotationApi(ACCOUNTS);
-  fake.answers.set("huboten.odi", {
-    ok: false,
-    reason: "huboten is not logged in on WSL, where this session runs.",
-  });
-  await activated(fake);
-  fake.sessions.set("s1", { title: "t", machine: "wsl" });
+test("a hit on a wait the reader opted out of moves nothing", async () => {
+  const fake = await activated(fakeRotationApi(ACCOUNTS));
+  fake.sessions.set("s1", { title: "t", accountId: "hot", limitWait: { ...WAITS, auto: false } });
   await fake.hit(hit("s1", "hot"));
-  expect(fake.moves.map((move) => move.accountId)).toEqual(["huboten.odi", "other"]);
-  expect(fake.statuses.at(-1)).toContain("to other at");
+  expect(fake.moves).toEqual([]);
 });
 
-test("a refusal that holds for every account stops at the first", async () => {
+test("a refused login and another machine's login are never asked", async () => {
+  const fake = fakeRotationApi([
+    HOT,
+    account("refused", { five: 1, refused: true }),
+    account("default@wsl", { five: 1, machineId: "wsl" }),
+    account("fine", { five: 50 }),
+  ]);
+  await activated(fake);
+  fake.sessions.set("s1", { title: "t", accountId: "hot", model: "claude-sonnet-5" });
+  await fake.hit(hit("s1", "hot"));
+  expect(fake.moves.map((move) => move.accountId)).toEqual(["fine"]);
+});
+
+test("a session on a neighbouring machine moves to that machine's login", async () => {
+  const fake = fakeRotationApi([
+    account("here", { five: 1 }),
+    account("default@wsl", { five: 30, machineId: "wsl" }),
+    account("wsl-two", { five: 10, machineId: "wsl" }),
+  ]);
+  await activated(fake);
+  fake.sessions.set("s1", { title: "t", accountId: "default@wsl", machine: "wsl" });
+  await fake.hit(hit("s1", "default@wsl"));
+  expect(fake.moves).toEqual([{ sessionId: "s1", accountId: "wsl-two" }]);
+});
+
+test("a failed move is said in the status line", async () => {
   const fake = fakeRotationApi(ACCOUNTS);
   fake.answers.set("huboten.odi", { ok: false, reason: "The session ended before it could move." });
   await activated(fake);
@@ -88,6 +107,16 @@ test("the chooser answers the account with the most room", async () => {
   expect(await chooser?.choose("/repo")).toBeNull();
 });
 
+test("the chooser answers this host's logins only", async () => {
+  const fake = await activated(
+    fakeRotationApi([
+      account("here", { five: 50 }),
+      account("default@wsl", { five: 1, machineId: "wsl" }),
+    ]),
+  );
+  expect(await fake.chooser()?.choose("/repo")).toBe("here");
+});
+
 test("the chooser stays registered with auto-move off: it is the reader's own pick", async () => {
   const fake = fakeRotationApi(ACCOUNTS);
   fake.settings["autoMove"] = false;
@@ -95,36 +124,50 @@ test("the chooser stays registered with auto-move off: it is the reader's own pi
   expect(await fake.chooser()?.choose("/repo")).toBe("huboten.odi");
 });
 
-test("a session that waited with no room moves at a poll once an account has room", async () => {
-  const fake = await activated(
-    fakeRotationApi([ACCOUNTS[0] ?? account("x"), account("full", { five: 90 })]),
-  );
-  fake.sessions.set("s1", { title: "waiter", state: "waiting" });
-  await fake.hit(hit("s1", "hot"));
-  expect(fake.moves).toEqual([]);
-  expect(fake.documents.get("waiting")).toHaveLength(1);
-  // The other account resets; the poll's timer is what the extension set.
-  fake.accounts = [ACCOUNTS[0] ?? account("x"), account("full", { five: 5 })];
+test("a session already waiting when the extension loaded moves at a poll once an account has room", async () => {
+  const fake = fakeRotationApi([HOT, account("full", { five: 90 })]);
+  fake.sessions.set("old", { title: "waiter", accountId: "hot", limitWait: WAITS });
+  await activated(fake);
   await pollOnce();
-  expect(fake.moves).toEqual([{ sessionId: "s1", accountId: "full" }]);
-  expect(fake.documents.get("waiting")).toEqual([]);
+  expect(fake.moves).toEqual([]);
+  fake.accounts = [HOT, account("full", { five: 5 })];
+  await pollOnce();
+  expect(fake.moves).toEqual([{ sessionId: "old", accountId: "full" }]);
 });
 
-test("a waiting session that works again is not moved", async () => {
-  const fake = await activated(
-    fakeRotationApi([ACCOUNTS[0] ?? account("x"), account("full", { five: 90 })]),
-  );
-  fake.sessions.set("s1", { title: "waiter", state: "waiting" });
-  await fake.hit(hit("s1", "hot"));
-  fake.sessions.set("s1", { title: "waiter", state: "working" });
-  fake.accounts = [ACCOUNTS[0] ?? account("x"), account("full", { five: 5 })];
+test("a session that works again, or whose wait the reader opted out of, is not moved", async () => {
+  const fake = fakeRotationApi([HOT, account("full", { five: 5 })]);
+  fake.sessions.set("worked", { title: "w", accountId: "hot" });
+  fake.sessions.set("opted-out", {
+    title: "o",
+    accountId: "hot",
+    limitWait: { ...WAITS, auto: false },
+  });
+  await activated(fake);
+  await pollOnce();
+  expect(fake.moves).toEqual([]);
+});
+
+test("with auto-move off the poll does nothing", async () => {
+  const fake = fakeRotationApi([HOT, account("full", { five: 5 })]);
+  fake.settings["autoMove"] = false;
+  fake.sessions.set("old", { title: "waiter", accountId: "hot", limitWait: WAITS });
+  await activated(fake);
   await pollOnce();
   expect(fake.moves).toEqual([]);
 });
 
 test("a prifly without the linked APIs gets a status line and nothing else", async () => {
   const fake = await activated(fakeRotationApi(ACCOUNTS, false));
-  expect(fake.statuses.at(-1)).toContain("linked checkout");
+  expect(fake.statuses.at(-1)).toContain("linked");
+  expect(fake.chooser()).toBeNull();
+});
+
+test("without the rotation-facts feature it only says so", async () => {
+  const fake = fakeRotationApi(ACCOUNTS);
+  (fake.api as { features?: readonly string[] }).features = ["status"];
+  await activated(fake);
+  expect(fake.statuses.at(-1)).toContain("rotation-facts");
   expect(fake.chooser()).toBeNull();
 });
 

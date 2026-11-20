@@ -3,7 +3,7 @@
 **Private. For its developer only. Never published: not to GitHub as a public
 repository, not to an extension list, not to an npm registry.** It does what
 prifly's product no longer does, and it relies on prifly APIs that only an
-extension installed as a *linked local checkout* is offered. Nothing here is
+extension installed as a _linked local checkout_ is offered. Nothing here is
 meant to be installed by anyone else.
 
 This is the first part: account rotation.
@@ -13,14 +13,15 @@ This is the first part: account rotation.
 - **Auto-move at a limit.** When a session stops at a usage limit
   (`api.onLimitHit`), it is continued on the account with the most room
   (`api.continueOn`): every limit that applies under 80 %, the one whose
-  fullest limit is lowest first, a tie to the lower weekly one. Never onto a
-  login the host refuses (needs logging in again), and only onto a login the
-  session's machine has: the host answers a refusal and the next account is
-  tried; a refusal is remembered per machine for ten minutes.
-- **Move waiting sessions.** A session that stopped before another account had
-  room (a new account, a reset, a login back) moves once one does. It polls
-  `api.accounts()` every minute, which asks no network, and drops a session
-  that works again or ended.
+  fullest limit is lowest first, a tie to the lower weekly one, judged by the
+  session's own `model`. Never onto a login that is `refused` (needs logging
+  in again), never onto the session's current `accountId`, and only onto a
+  login whose `machineId` is the session's machine (null: this host).
+- **Move waiting sessions.** A session stopped at a limit (`limitWait`, also
+  one that stopped before the extension loaded) moves once another account
+  has room. It polls `api.sessions()` and `api.accounts()` every minute, which
+  asks no network. A wait the reader switched off (`limitWait.auto` false) is
+  left where it is.
 - **Most room for new sessions.** Adds "Most room (claude-plus)" to the
   Accounts dialog's "Next session" select; picked, every new session asks it
   for the account.
@@ -35,42 +36,29 @@ touch cloud sessions; it uses only what the host already holds.
 Leave "At a limit, continue on the next account" in the Accounts dialog off
 while this runs, so two movers never race.
 
-## What it needs from prifly, and the gaps
+## What it needs from prifly
 
-It needs prifly with the four linked-checkout members (`api.onLimitHit`,
-`api.continueOn`, `api.accountChooser`, features `limit-hit`, `continue-on`,
-`account-chooser`): branch `claude-credential-split` of prifly, commit
-`d2fb53532` or later. It is not on master yet; the host that loads this must
-run that code. On a prifly without them `activate` only sets a status line
-saying so.
+Prifly's branch `claude-credential-split`, commit `1259b73f` or later (not on
+master yet; the host that loads this must run that code). It needs the four
+linked-checkout members (`api.onLimitHit`, `api.continueOn`,
+`api.accountChooser`; features `limit-hit`, `continue-on`, `account-chooser`)
+and the feature **`rotation-facts`**: `AccountInfo.machineId` and `refused`,
+`ExtensionSession.accountId`, `model` and `limitWait`. Without them `activate`
+only sets a status line saying what is missing.
 
-What `api.accounts()` and `api.session()` do not carry, and what is done
-instead:
-
-- No machine per account, no "refused / logged out" flag. The host's
-  `continueOn` checks both and refuses with a reason; this extension tries the
-  next account on such a refusal (`isAccountRefusal`) and remembers it per
-  machine. The ranking itself does not know them, so a login the host would
-  skip can be tried first once per ten minutes.
-- No list of sessions waiting at a limit. Only the sessions it heard of through
-  `onLimitHit` since it was installed are watched (kept in `api.state`, so a
-  reload keeps them); a session that stopped before that is not.
-- No model per session, so every limit counts, as the product does for an
-  unknown model.
-- No per-session "continue at the reset" switch (the product's `auto` flag).
-- A hit names the account by its local id; two folders of one login on
-  different machines show as one entry in `api.accounts()`, so the account a
-  session leaves is excluded by that id only.
+The session's `machine` and an account's `machineId` are taken to be the same
+machine ids (a `Machine` id such as "wsl-ubuntu-20.04", null for this host).
+The chooser answers only this host's logins: a new session starts here.
 
 ## Layout
 
-| File | What it is |
-|---|---|
-| `rotation.ts` | The pure rules: room of an account, the ranking (`mostRoom`, `rankByRoom`), `moveChoices`, which waiting sessions move (`waitsToMove`), refusals per machine. No api |
-| `rotator.ts` | The moving: a hit, the poll, the status line. Its api is handed in |
-| `index.ts` | `activate(api)`: wires the above to `onLimitHit`, `continueOn`, `accountChooser`, the setting |
-| `prifly-extension.json` | Manifest, with the `autoMove` setting |
-| `test/` | Tests over `api.accounts()`-shaped fixtures and a fake api |
+| File                    | What it is                                                                                                                                                           |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rotation.ts`           | The pure rules: room of an account, the ranking (`mostRoom`, `rankByRoom`), `moveChoices`, which waiting sessions move (`waitsToMove`), machine filter. No api |
+| `rotator.ts`            | The moving: a hit, the poll, the status line. Its api is handed in                                                                                                   |
+| `index.ts`              | `activate(api)`: wires the above to `onLimitHit`, `continueOn`, `accountChooser`, the setting                                                                        |
+| `prifly-extension.json` | Manifest, with the `autoMove` setting                                                                                                                                |
+| `test/`                 | Tests over `api.accounts()`-shaped fixtures and a fake api                                                                                                           |
 
 Pure logic is ported from prifly's `packages/wire/src/account-pick.ts`,
 `apps/desktop-host/src/limit-move.ts` and `accounts/continue-on.ts`.

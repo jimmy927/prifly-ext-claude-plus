@@ -28,7 +28,6 @@ export type FakeRotationApi = {
   settings: Record<string, boolean>;
   /** What `continueOn` answers per account id; ok when absent. */
   answers: Map<string, ContinueOnResult>;
-  documents: Map<string, unknown>;
 };
 
 export function fakeRotationApi(accounts: AccountInfo[], linked = true): FakeRotationApi {
@@ -49,12 +48,15 @@ export function fakeRotationApi(accounts: AccountInfo[], linked = true): FakeRot
     sessions: new Map(),
     settings: { autoMove: true },
     answers: new Map(),
-    documents: new Map(),
   };
+  const session = (id: string) =>
+    ({ id, title: id, cwd: "/x", state: "waiting", ...fake.sessions.get(id) }) as ExtensionSession;
   const base = {
-    features: ["settings", "status", "state"],
+    features: ["settings", "status", "rotation-facts"],
     accounts: () => fake.accounts,
-    session: (id: string) => {
+    sessions: () => [...fake.sessions.keys()].map((id) => session(id)),
+    session: (id: string) => (fake.sessions.has(id) ? session(id) : null),
+    unusedSession: (id: string) => {
       const known = fake.sessions.get(id);
       return known === undefined
         ? null
@@ -66,10 +68,6 @@ export function fakeRotationApi(accounts: AccountInfo[], linked = true): FakeRot
     onSettings: () => undefined,
     status: (text: string) => void fake.statuses.push(text),
     log: (event: string) => void fake.logs.push(event),
-    state: {
-      get: async (name: string) => fake.documents.get(name),
-      set: async (name: string, value: unknown) => void fake.documents.set(name, value),
-    },
   };
   const linkedApi = {
     onLimitHit: (given: (hit: ExtensionLimitHit) => void) => {

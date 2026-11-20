@@ -24,6 +24,8 @@ export function account(
     resetsAt?: number | null;
     label?: string;
     email?: string;
+    machineId?: string | null;
+    refused?: boolean;
   } = {},
 ): AccountInfo {
   const readAt = options.readAt === undefined ? 1_000 : options.readAt;
@@ -31,6 +33,8 @@ export function account(
     id,
     email: options.email ?? `${id}@example.com`,
     label: options.label ?? id,
+    machineId: options.machineId ?? null,
+    refused: options.refused ?? false,
     startsNewSessions: false,
     readAt,
     limits:

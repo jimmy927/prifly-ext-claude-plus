@@ -1,15 +1,13 @@
 import { expect, test } from "bun:test";
+import type { ExtensionSession } from "@prifly/extension-api";
 import {
-  isAccountRefusal,
+  accountsOn,
+  choicesFor,
   limitApplies,
   mostRoom,
   moveChoices,
-  REFUSAL_MS,
-  Refusals,
   rankByRoom,
   roomOf,
-  stillWaiting,
-  type WaitingSession,
   waitsToMove,
 } from "../rotation";
 import { account, limit } from "./fixtures";
@@ -25,15 +23,22 @@ test("the account whose fullest limit is lowest has the most room", () => {
 
 test("a tie on the fullest limit goes to the lower weekly one", () => {
   const accounts = [account("a", { five: 40, week: 40 }), account("b", { five: 40, week: 10 })];
-  // "a" reports 40 as its fullest limit, "b" too: weekly decides.
   expect(rankByRoom(accounts).map((room) => room.account.id)).toEqual(["b", "a"]);
 });
 
 test("an account not read yet is never picked", () => {
-  const accounts = [account("unread", { readAt: null }), account("read", { five: 60 })];
-  expect(roomOf(accounts[0] ?? account("x"), null)).toBeNull();
-  expect(mostRoom(accounts)?.account.id).toBe("read");
-  expect(mostRoom([account("unread", { readAt: null })])).toBeNull();
+  const unread = account("unread", { readAt: null });
+  expect(roomOf(unread, null)).toBeNull();
+  expect(mostRoom([unread, account("read", { five: 60 })])?.account.id).toBe("read");
+  expect(mostRoom([unread])).toBeNull();
+});
+
+test("a refused login is skipped up front, however much room it shows", () => {
+  const refused = account("refused", { five: 1, refused: true });
+  const accounts = [refused, account("fine", { five: 50 })];
+  expect(roomOf(refused, null)).toBeNull();
+  expect(moveChoices(accounts)).toEqual(["fine"]);
+  expect(mostRoom([refused])).toBeNull();
 });
 
 test("a cloud-only login (its id is its email) is never picked: no session runs on it", () => {
@@ -63,96 +68,94 @@ test("when all are spent, the one that opens soonest comes first", () => {
   expect(mostRoom(accounts)?.account.id).toBe("soon");
 });
 
-test("a model-scoped weekly limit counts only for its model, and for every limit when the model is unknown", () => {
+test("model matching: a model-scoped weekly limit counts only for its model", () => {
   const fable = limit("7F", 95, null, "Weekly, Fable only");
   expect(limitApplies(fable, "claude-fable-5")).toBe(true);
   expect(limitApplies(fable, "claude-sonnet-5")).toBe(false);
   expect(limitApplies(fable, null)).toBe(true);
   const accounts = [account("a", { five: 10, extra: [fable] }), account("b", { five: 30 })];
   expect(mostRoom(accounts, { model: "claude-sonnet-5" })?.account.id).toBe("a");
+  expect(mostRoom(accounts, { model: "claude-fable-5" })?.account.id).toBe("b");
   expect(mostRoom(accounts, { model: null })?.account.id).toBe("b");
 });
 
-test("the account a session leaves is excluded", () => {
-  const accounts = [account("a", { five: 5 }), account("b", { five: 50 })];
+test("the account a session leaves is excluded, only accounts with room are choices", () => {
+  const accounts = [
+    account("a", { five: 5 }),
+    account("b", { five: 50 }),
+    account("full", { five: 90 }),
+  ];
   expect(moveChoices(accounts, { exclude: ["a"] })).toEqual(["b"]);
 });
 
-test("only accounts with room are move choices", () => {
-  const accounts = [account("full", { five: 90 }), account("open", { five: 10 })];
-  expect(moveChoices(accounts)).toEqual(["open"]);
-  expect(moveChoices([account("full", { five: 90 })])).toEqual([]);
+test("machine matching: only the logins of the session's machine, null being this host", () => {
+  const accounts = [
+    account("here", { five: 50 }),
+    account("default@wsl", { five: 5, machineId: "wsl", email: "d@x.com" }),
+    account("wsl-login", { five: 30, machineId: "wsl" }),
+  ];
+  expect(accountsOn(accounts, null).map((a) => a.id)).toEqual(["here"]);
+  expect(accountsOn(accounts, "wsl").map((a) => a.id)).toEqual(["default@wsl", "wsl-login"]);
+  expect(moveChoices(accounts, { machine: "wsl" })).toEqual(["default@wsl", "wsl-login"]);
+  expect(moveChoices(accounts, { machine: null })).toEqual(["here"]);
 });
 
-test("an account the host refused for this session is skipped", () => {
-  const accounts = [account("refused", { five: 1 }), account("fine", { five: 50 })];
-  expect(moveChoices(accounts, { unusable: (id) => id === "refused" })).toEqual(["fine"]);
+const session = (id: string, extra: Partial<ExtensionSession> = {}): ExtensionSession => ({
+  id,
+  title: id,
+  cwd: "/x",
+  state: "waiting",
+  ...extra,
+});
+const waits = { kind: "session", resetsAt: 9_000, since: 1, auto: true };
+
+test("a session waiting at a limit is found through limitWait, however long ago it stopped", () => {
+  const accounts = [account("a", { five: 100 }), account("b", { five: 20 })];
+  const sessions = [
+    session("long-ago", { accountId: "a", limitWait: { ...waits, since: 1 } }),
+    session("working", { accountId: "a" }),
+  ];
+  expect(waitsToMove(sessions, accounts)).toEqual([{ sessionId: "long-ago", choices: ["b"] }]);
 });
 
-const wait = (
-  sessionId: string,
-  accountId: string,
-  machine: string | null = null,
-): WaitingSession => ({
-  sessionId,
-  accountId,
-  machine,
-  hitAt: 1,
+test("a wait the reader opted out of (auto off) stays; one being moved is skipped", () => {
+  const accounts = [account("a", { five: 100 }), account("b", { five: 20 })];
+  const sessions = [
+    session("opted-out", { accountId: "a", limitWait: { ...waits, auto: false } }),
+    session("moving", { accountId: "a", limitWait: waits }),
+  ];
+  expect(waitsToMove(sessions, accounts, new Set(["moving"]))).toEqual([]);
 });
 
-test("waiting sessions move when another account has room, each leaving its own account", () => {
-  const accounts = [account("a", { five: 100, resetsAt: 9_000 }), account("b", { five: 20 })];
-  const plans = waitsToMove([wait("s1", "a"), wait("s2", "b")], accounts);
-  // s2 waits on "b", the only one with room: nowhere to go.
-  expect(plans).toEqual([{ sessionId: "s1", choices: ["b"] }]);
+test("each waiting session leaves its own account, on its own machine, by its own model", () => {
+  const fable = limit("7F", 95, null, "Weekly, Fable only");
+  const accounts = [
+    account("a", { five: 100 }),
+    account("b", { five: 20, extra: [fable] }),
+    account("c", { five: 40 }),
+    account("default@wsl", { five: 10, machineId: "wsl" }),
+  ];
+  const sessions = [
+    session("on-b", { accountId: "b", limitWait: waits }),
+    session("fable", { accountId: "a", model: "claude-fable-5", limitWait: waits }),
+    session("sonnet", { accountId: "a", model: "claude-sonnet-5", limitWait: waits }),
+    session("on-wsl", { accountId: "a", machine: "wsl", limitWait: waits }),
+  ];
+  expect(waitsToMove(sessions, accounts)).toEqual([
+    { sessionId: "on-b", choices: ["c"] },
+    { sessionId: "fable", choices: ["c"] },
+    { sessionId: "sonnet", choices: ["b", "c"] },
+    { sessionId: "on-wsl", choices: ["default@wsl"] },
+  ]);
 });
 
 test("waiting sessions with no account having room stay", () => {
   const accounts = [account("a", { five: 100 }), account("b", { five: 85 })];
-  expect(waitsToMove([wait("s1", "a")], accounts)).toEqual([]);
+  expect(waitsToMove([session("s", { accountId: "a", limitWait: waits })], accounts)).toEqual([]);
 });
 
-test("waiting sessions already being moved are skipped", () => {
-  const accounts = [account("a", { five: 100 }), account("b", { five: 20 })];
-  expect(waitsToMove([wait("s1", "a")], accounts, { skip: new Set(["s1"]) })).toEqual([]);
-});
-
-test("machine matching: a login refused on one machine still serves a session on another", () => {
-  const accounts = [
-    account("a", { five: 100 }),
-    account("b", { five: 10 }),
-    account("c", { five: 30 }),
-  ];
-  let now = 0;
-  const refusals = new Refusals(() => now);
-  refusals.note("wsl", "b");
-  const unusable = (machine: string | null, id: string) => refusals.has(machine, id);
-  const plans = waitsToMove([wait("on-wsl", "a", "wsl"), wait("here", "a", null)], accounts, {
-    unusable,
-  });
-  expect(plans).toEqual([
-    { sessionId: "on-wsl", choices: ["c"] },
-    { sessionId: "here", choices: ["b", "c"] },
-  ]);
-  // The reader may fix the login: it is tried again after a while.
-  now = REFUSAL_MS + 1;
-  expect(refusals.has("wsl", "b")).toBe(false);
-});
-
-test("the host's refusals of a login are told from refusals that hold for every account", () => {
-  expect(isAccountRefusal("Huboten is not logged in on WSL, where this session runs.")).toBe(true);
-  expect(isAccountRefusal("Huboten needs logging in again on this machine — nothing moved.")).toBe(
-    true,
-  );
-  expect(isAccountRefusal("That account is not known here any more.")).toBe(true);
-  expect(isAccountRefusal("The session ended before it could move.")).toBe(false);
-  expect(isAccountRefusal(undefined)).toBe(false);
-});
-
-test("a session still waits unless it works again, ended or is gone", () => {
-  expect(stillWaiting("waiting")).toBe(true);
-  expect(stillWaiting("idle")).toBe(true);
-  expect(stillWaiting("working")).toBe(false);
-  expect(stillWaiting("ended")).toBe(false);
-  expect(stillWaiting(null)).toBe(false);
+test("choicesFor falls back to the account a hit names when the session has none", () => {
+  const accounts = [account("a", { five: 5 }), account("b", { five: 50 })];
+  expect(choicesFor({}, accounts, "a")).toEqual(["b"]);
+  expect(choicesFor({ accountId: "b" }, accounts, "a")).toEqual(["a"]);
 });
