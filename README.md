@@ -52,13 +52,13 @@ The chooser answers only this host's logins: a new session starts here.
 
 ## Layout
 
-| File                    | What it is                                                                                                                                                           |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| File                    | What it is                                                                                                                                                     |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `rotation.ts`           | The pure rules: room of an account, the ranking (`mostRoom`, `rankByRoom`), `moveChoices`, which waiting sessions move (`waitsToMove`), machine filter. No api |
-| `rotator.ts`            | The moving: a hit, the poll, the status line. Its api is handed in                                                                                                   |
-| `index.ts`              | `activate(api)`: wires the above to `onLimitHit`, `continueOn`, `accountChooser`, the setting                                                                        |
-| `prifly-extension.json` | Manifest, with the `autoMove` setting                                                                                                                                |
-| `test/`                 | Tests over `api.accounts()`-shaped fixtures and a fake api                                                                                                           |
+| `rotator.ts`            | The moving: a hit, the poll, the status line. Its api is handed in                                                                                             |
+| `index.ts`              | `activate(api)`: wires the above to `onLimitHit`, `continueOn`, `accountChooser`, the setting                                                                  |
+| `prifly-extension.json` | Manifest, with the `autoMove` setting                                                                                                                          |
+| `test/`                 | Tests over `api.accounts()`-shaped fixtures and a fake api                                                                                                     |
 
 Pure logic is ported from prifly's `packages/wire/src/account-pick.ts`,
 `apps/desktop-host/src/limit-move.ts` and `accounts/continue-on.ts`.
