@@ -59,22 +59,23 @@ developer's own logins only.
 **To turn it off**: Settings → Extensions → Claude plus → untick "Poll usage
 and renew tokens". Polling and renewal both stop at once (the next poll does
 nothing, no token is touched, no call goes to Anthropic) and the status line
-says "Usage polling is off". Leaving "Config folders" empty also polls nothing.
-Uninstalling the extension removes all of it. Rotation keeps working on what
+says "Usage polling is off". Uninstalling the extension removes all of it. Rotation keeps working on what
 the host reads itself.
 
 Details:
 
-- **Which logins.** prifly's extension API gives an extension each account's
-  email, limits and facts, but **not its config folder**, and this extension
-  does not guess folders. So you list them under "Config folders", one
-  `email=folder` per line (`me@example.com=/home/me/.claude`); the email is
-  what `api.limits.report` files the reading under. When prifly exposes the
-  folder on `AccountInfo`, `index.ts`'s `logins` is the one place to read it
-  from.
+- **Which logins.** Every account of `api.accounts()` on this host
+  (`machineId` null) with a `configDir` (`AccountInfo.configDir`, feature
+  `rotation-facts`: the login's own folder, or `~/.claude` spelled out for the
+  terminal login). Cloud-only logins and another machine's default have a null
+  `configDir` and are skipped, as is any login of another machine: the files
+  are read here. The email is what `api.limits.report` files the reading under.
 - **Pacing.** A login that fails (a 429, offline, a refused token) is asked
   again after 10 minutes, then 20, up to 30, and back to 5 after a good read.
-  A failed read is not reported: the host keeps the last good one.
+  A failed read is not reported: the host keeps the last good one. A `refused`
+  login is not skipped (as prifly's own poller kept reading a local folder's,
+  since its organization can allow OAuth again) but is asked only every 30
+  minutes.
 - **Never races a running Claude Code.** Renewal takes the CLI's own locks
   (`<folder>/.oauth_refresh.lock`, `<folder>.lock`) first; while a Claude Code
   holds one nothing is posted and that login is read again next round. Inside
@@ -111,7 +112,7 @@ The chooser answers only this host's logins: a new session starts here.
 | `usage.ts`              | One login's read: token, renewal on expiry or 401, the usage call                                                                                              |
 | `poller.ts`             | The 5-minute poll: pacing, `api.limits.report`, the status part                                                                                                |
 | `index.ts`              | `activate(api)`: wires the above to `onLimitHit`, `continueOn`, `accountChooser`, `limits.report`, the settings                                                |
-| `prifly-extension.json` | Manifest, with the `autoMove`, `pollUsage` and `configDirs` settings                                                                                           |
+| `prifly-extension.json` | Manifest, with the `autoMove` and `pollUsage` settings                                                                                                         |
 | `test/`                 | Tests over `api.accounts()`-shaped fixtures, a fake api, temp config folders and a fake `fetch` (no test touches `~/.claude` or the network)                   |
 
 Pure logic is ported from prifly's `packages/wire/src/account-pick.ts`,

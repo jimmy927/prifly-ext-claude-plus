@@ -23,7 +23,7 @@
 import type { ExtensionApi } from "@prifly/extension-api";
 import { cliUserAgent, parseVersion } from "./anthropic";
 import { credentialIO } from "./credentials";
-import { EVERY_MS, parseLogins, UsagePoller } from "./poller";
+import { EVERY_MS, loginsOf, UsagePoller } from "./poller";
 import { mostRoom } from "./rotation";
 import { POLL_MS, Rotator } from "./rotator";
 import { readLogin } from "./usage";
@@ -85,7 +85,7 @@ function usagePoller(api: ExtensionApi, status: (text: string) => void): UsagePo
   };
   return new UsagePoller({
     enabled: () => pollUsageOn(api),
-    logins: () => parseLogins(String(api.settings?.["configDirs"] ?? "")),
+    logins: () => loginsOf(api.accounts()),
     read: (configDir, now) => readLogin(deps, configDir, now),
     report: (email, reading) => limits.report(email, reading),
     status,

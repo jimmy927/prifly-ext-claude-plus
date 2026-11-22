@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ExtensionModule, LimitsReading } from "@prifly/extension-api";
 import * as extension from "../index";
-import { AT_MOST_MS, EVERY_MS, nextDelay, parseLogins, UsagePoller } from "../poller";
+import { AT_MOST_MS, EVERY_MS, loginsOf, nextDelay, UsagePoller } from "../poller";
 import { clock } from "../rotator";
 import type { LoginRead } from "../usage";
 import { fakeRotationApi } from "./fake-rotation-api";
@@ -14,13 +14,18 @@ const READING: LimitsReading = { limits: [], readAt: 1, freeResets: null };
 const GOOD: LoginRead = { kind: "read", reading: READING };
 const BAD: LoginRead = { kind: "failed", error: "429", refused: false, signedOut: false };
 
-function poller(options: { on?: boolean; answers?: Map<string, LoginRead> } = {}) {
+function poller(
+  options: { on?: boolean; answers?: Map<string, LoginRead>; refusedB?: boolean } = {},
+) {
   let clockNow = 1_000_000;
   const seen = { reads: [] as string[], reports: [] as string[], statuses: [] as string[] };
   const answers = options.answers ?? new Map<string, LoginRead>();
   const instance = new UsagePoller({
     enabled: () => options.on ?? true,
-    logins: () => parseLogins("a@x=/dir/a\nb@x=/dir/b"),
+    logins: () => [
+      { email: "a@x", configDir: "/dir/a", refused: false },
+      { email: "b@x", configDir: "/dir/b", refused: options.refusedB ?? false },
+    ],
     read: async (dir) => {
       seen.reads.push(dir);
       return answers.get(dir) ?? GOOD;
@@ -36,12 +41,30 @@ function poller(options: { on?: boolean; answers?: Map<string, LoginRead> } = {}
   return { instance, seen, answers, advance };
 }
 
-test("the config folders setting is one email=folder per line", () => {
-  expect(parseLogins("a@x = /one \n\nbad line\n=/nope\nb@x=\na@x=/again\nc@x=/c=d")).toEqual([
-    { email: "a@x", configDir: "/one" },
-    { email: "c@x", configDir: "/c=d" },
+test("the logins are this host's accounts that have a config folder", () => {
+  const accounts = [
+    account("here", { configDir: "/home/me/.claude" }),
+    account("cloud", { configDir: null }),
+    account("wsl", { machineId: "wsl-ubuntu-20.04", configDir: "/home/wsl/.claude" }),
+    account("default@wsl-ubuntu-20.04", { machineId: "wsl-ubuntu-20.04", configDir: null }),
+    account("again", { email: "here@example.com", configDir: "/other" }),
+    account("refused", { configDir: "/home/me/r", refused: true }),
+  ];
+  expect(loginsOf(accounts)).toEqual([
+    { email: "here@example.com", configDir: "/home/me/.claude", refused: false },
+    { email: "refused@example.com", configDir: "/home/me/r", refused: true },
   ]);
-  expect(parseLogins("")).toEqual([]);
+});
+
+test("a refused login is still read, but only every half hour", async () => {
+  const { instance, seen, advance } = poller({ refusedB: true });
+  await instance.poll();
+  advance(EVERY_MS);
+  await instance.poll();
+  expect(seen.reads).toEqual(["/dir/a", "/dir/b", "/dir/a"]);
+  advance(AT_MOST_MS);
+  await instance.poll();
+  expect(seen.reads.slice(3)).toEqual(["/dir/a", "/dir/b"]);
 });
 
 test("a poll reads every login, reports each, and the status says when and how many", async () => {
@@ -109,9 +132,8 @@ const module: ExtensionModule = extension;
 test("activate polls the listed folder once, reports it, and shows the poll beside the rotation status", async () => {
   const anthropic = fakeAnthropic("old-access");
   const dir = folder();
-  const fake = fakeRotationApi([account("a")]);
+  const fake = fakeRotationApi([account("a", { configDir: dir })]);
   fake.settings["pollUsage"] = true;
-  fake.settings["configDirs"] = `a@example.com=${dir}`;
   const realFetch = globalThis.fetch;
   globalThis.fetch = ((url: string, init?: RequestInit) =>
     anthropic.fetch(url, init)) as unknown as typeof fetch;
@@ -132,9 +154,8 @@ test("activate polls the listed folder once, reports it, and shows the poll besi
 
 test("activate with the setting off makes no call and reads no folder", async () => {
   const anthropic = fakeAnthropic("old-access");
-  const fake = fakeRotationApi([account("a")]);
+  const fake = fakeRotationApi([account("a", { configDir: folder({ expiresAt: NOW - 1000 }) })]);
   fake.settings["pollUsage"] = false;
-  fake.settings["configDirs"] = `a@example.com=${folder({ expiresAt: NOW - 1000 })}`;
   const realFetch = globalThis.fetch;
   globalThis.fetch = ((url: string, init?: RequestInit) =>
     anthropic.fetch(url, init)) as unknown as typeof fetch;

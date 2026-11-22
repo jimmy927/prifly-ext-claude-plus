@@ -25,6 +25,7 @@ export function account(
     label?: string;
     email?: string;
     machineId?: string | null;
+    configDir?: string | null;
     refused?: boolean;
   } = {},
 ): AccountInfo {
@@ -34,6 +35,7 @@ export function account(
     email: options.email ?? `${id}@example.com`,
     label: options.label ?? id,
     machineId: options.machineId ?? null,
+    configDir: options.configDir ?? null,
     refused: options.refused ?? false,
     startsNewSessions: false,
     readAt,

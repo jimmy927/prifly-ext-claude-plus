@@ -7,7 +7,7 @@
  * With the setting off nothing is read and no token is renewed.
  */
 
-import type { LimitsReading } from "@prifly/extension-api";
+import type { AccountInfo, LimitsReading } from "@prifly/extension-api";
 import { clock } from "./rotator";
 import type { LoginRead } from "./usage";
 
@@ -17,7 +17,7 @@ export const AT_MOST_MS = 30 * 60_000;
 const SLACK_MS = 5_000;
 
 /** A Claude login on this machine: its email, as `api.limits.report` keys it, and its folder. */
-export type Login = { email: string; configDir: string };
+export type Login = { email: string; configDir: string; refused: boolean };
 
 /** The wait before the next read of a login, after this many failures in a row. */
 export function nextDelay(failures: number): number {
@@ -25,19 +25,21 @@ export function nextDelay(failures: number): number {
 }
 
 /**
- * The logins a "Config folders" setting names: one `email=folder` per line.
- * A line that is blank, has no `=` or is a repeat of an email is left out.
+ * The logins to read out of `api.accounts()`: this host's own (`machineId`
+ * null, since the files are read here) with a config folder (`configDir` is
+ * null for a cloud-only login and another machine's default). A refused login
+ * stays in, as prifly's own poller kept reading a local folder's: its
+ * organization can allow OAuth again; it is read at the slowest pace. One
+ * login per email, since a reading is filed under the email.
  */
-export function parseLogins(text: string): Login[] {
+export function loginsOf(accounts: readonly AccountInfo[]): Login[] {
   const seen = new Set<string>();
   const logins: Login[] = [];
-  for (const line of text.split("\n")) {
-    const at = line.indexOf("=");
-    const email = line.slice(0, Math.max(at, 0)).trim();
-    const configDir = line.slice(at + 1).trim();
-    if (at < 0 || email === "" || configDir === "" || seen.has(email)) continue;
-    seen.add(email);
-    logins.push({ email, configDir });
+  for (const account of accounts) {
+    if (account.machineId !== null || account.configDir === null || seen.has(account.email))
+      continue;
+    seen.add(account.email);
+    logins.push({ email: account.email, configDir: account.configDir, refused: account.refused });
   }
   return logins;
 }
@@ -97,7 +99,7 @@ export class UsagePoller {
     }
     this.last =
       logins.length === 0
-        ? `Usage poll at ${clock(started)}: no logins, add them under Config folders`
+        ? `Usage poll at ${clock(started)}: no login with a config folder on this machine`
         : `Last usage poll ${clock(started)}: read ${read} of ${logins.length} logins`;
     this.show();
   }
@@ -106,7 +108,8 @@ export class UsagePoller {
     const at = this.now();
     const result = await this.deps.read(login.configDir, at);
     state.failures = result.kind === "read" ? 0 : state.failures + 1;
-    state.due = at + nextDelay(state.failures);
+    // A refused login is asked at the slowest pace, a good read or not.
+    state.due = at + (login.refused ? AT_MOST_MS : nextDelay(state.failures));
     this.states.set(login.email, state);
     if (result.kind === "read") {
       this.deps.report(login.email, result.reading);
