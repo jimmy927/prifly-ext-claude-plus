@@ -1,6 +1,6 @@
 /**
  * prifly-ext-claude-plus: what prifly's product no longer does, as a private
- * extension for its developer. This part is account rotation:
+ * extension for its developer. Account rotation:
  *
  * - at a limit, a session moves to the account with the most room
  *   (`api.onLimitHit`, `api.continueOn`);
@@ -13,15 +13,22 @@
  *   renewed (`renewal.ts`): the highest-risk part; the "Poll usage and renew
  *   tokens" setting turns it off (README).
  *
- * The four members are offered to an extension installed as a linked checkout
- * only; on any other install `activate` says so in the status line and does
- * nothing. The rules are `rotation.ts`, the moving is `rotator.ts`; this file
+ * and Claude cloud sessions as sidebar rows (`cloud/`: `api.sessionSource`,
+ * the accounts launcher and the `cloud_start` tool), which the "Claude cloud
+ * sessions" setting turns off and which needs only "session-source" and
+ * "secrets", not the rotation's members.
+ *
+ * The rotation's four members are offered to an extension installed as a
+ * linked checkout only; on any other install `activate` says so in the status
+ * line and the rotation does nothing (the cloud part checks its own features). The rules are `rotation.ts`, the moving is `rotator.ts`; this file
  * wires them to the api. Types come from `@prifly/extension-api` with
  * `import type`, so nothing of it is loaded at run time.
  */
 
-import type { ExtensionApi } from "@prifly/extension-api";
+import type { ExtensionApi, ExtensionModule } from "@prifly/extension-api";
 import { cliUserAgent, parseVersion } from "./anthropic";
+import { type CloudHandle, cloudOn, realSeams, startCloud } from "./cloud";
+import { accountAction, accountChoices, pickAccountRow, type Unavailable } from "./cloud/launcher";
 import { credentialIO } from "./credentials";
 import { EVERY_MS, loginsOf, UsagePoller } from "./poller";
 import { mostRoom } from "./rotation";
@@ -61,13 +68,26 @@ function cliVersion(): () => Promise<string> {
   };
 }
 
-/** The status line: the rotation's part and the usage poll's, side by side. */
-function statusLine(api: ExtensionApi): (part: "rotation" | "usage") => (text: string) => void {
-  const parts = { rotation: "", usage: "" };
+/** The status line's parts, in the order they are said. */
+type Part = "rotation" | "usage" | "cloud" | "cloudUsage";
+
+/** The status line: each part's last words, side by side. */
+function statusLine(api: ExtensionApi): (part: Part) => (text: string) => void {
+  const parts: Record<Part, string> = { rotation: "", usage: "", cloud: "", cloudUsage: "" };
   return (part) => (text) => {
     parts[part] = text;
-    api.status?.([parts.rotation, parts.usage].filter((each) => each !== "").join(" · "));
+    api.status?.(
+      [parts.rotation, parts.usage, parts.cloud, parts.cloudUsage]
+        .filter((each) => each !== "")
+        .join(" · "),
+    );
   };
+}
+
+/** The `claude-cli/<version> (external, cli)` User-Agent, with the version read once. */
+function cloudUserAgent(): () => Promise<string> {
+  const version = cliVersion();
+  return async () => cliUserAgent(await version());
 }
 
 /** The usage poll over the real fetch and credential files; null where `api.limits` is missing. */
@@ -93,7 +113,10 @@ function usagePoller(api: ExtensionApi, status: (text: string) => void): UsagePo
   });
 }
 
-export async function activate(api: ExtensionApi): Promise<() => void> {
+type Say = (part: Part) => (text: string) => void;
+
+/** The rotation and the usage poll; null (after saying why) where the host lacks what they need. */
+function activateRotation(api: ExtensionApi, say: Say): Parts | null {
   const { onLimitHit, continueOn, accountChooser } = api;
   const missing =
     onLimitHit === undefined || continueOn === undefined || accountChooser === undefined
@@ -107,11 +130,10 @@ export async function activate(api: ExtensionApi): Promise<() => void> {
     continueOn === undefined ||
     accountChooser === undefined
   ) {
-    api.status?.(`Needs ${missing ?? "prifly's linked-checkout APIs"}, see the README`);
+    say("rotation")(`Needs ${missing ?? "prifly's linked-checkout APIs"}, see the README`);
     api.log("missing_api", {});
-    return () => undefined;
+    return null;
   }
-  const say = statusLine(api);
   const rotator = new Rotator({
     enabled: () => autoMoveOn(api),
     accounts: () => api.accounts(),
@@ -132,10 +154,6 @@ export async function activate(api: ExtensionApi): Promise<() => void> {
     choose: () => mostRoom(api.accounts(), { machine: null })?.account.id ?? null,
   });
   const poller = usagePoller(api, say("usage"));
-  api.onSettings?.(() => {
-    rotator.show();
-    poller?.show();
-  });
   const failed = (event: string) => (caught: unknown) => {
     api.log(event, { message: caught instanceof Error ? caught.message : String(caught) });
   };
@@ -143,8 +161,51 @@ export async function activate(api: ExtensionApi): Promise<() => void> {
   const usageTimer = setInterval(() => poller?.poll().catch(failed("usage_poll_failed")), EVERY_MS);
   poller?.poll().catch(failed("usage_poll_failed"));
   api.log("activated", { autoMove: autoMoveOn(api), pollUsage: pollUsageOn(api), pollMs: POLL_MS });
-  return () => {
-    clearInterval(timer);
-    clearInterval(usageTimer);
+  return {
+    show: () => {
+      rotator.show();
+      poller?.show();
+    },
+    stop: () => {
+      clearInterval(timer);
+      clearInterval(usageTimer);
+    },
   };
 }
+
+/** What a started part offers `activate`: re-say its status line, and stop. */
+type Parts = { show: () => void; stop: () => void };
+
+/** The cloud part when it is running, or why it is not: what the launcher answers from. */
+let cloud: CloudHandle | Unavailable = { reason: "Cloud sessions have not started." };
+
+export async function activate(api: ExtensionApi): Promise<() => void> {
+  const say = statusLine(api);
+  const rotation = activateRotation(api, say);
+  const cloudWasOn = cloudOn(api);
+  cloud = startCloud(api, realSeams(cloudUserAgent()), {
+    cloud: say("cloud"),
+    usage: say("cloudUsage"),
+  });
+  const started = cloud;
+  api.onSettings?.(() => {
+    rotation?.show();
+    if (cloudOn(api) !== cloudWasOn)
+      say("cloud")("Reload Claude plus to apply the cloud sessions setting");
+    else if ("stop" in started) started.show();
+  });
+  return () => {
+    rotation?.stop();
+    if ("stop" in started) started.stop();
+    cloud = { reason: "Cloud sessions have stopped." };
+  };
+}
+
+export const choices: NonNullable<ExtensionModule["choices"]> = (_launchId, _query) =>
+  accountChoices(cloud);
+
+export const launch: NonNullable<ExtensionModule["launch"]> = (_launchId, key) =>
+  pickAccountRow(cloud, key);
+
+export const action: NonNullable<ExtensionModule["action"]> = (key, actionId) =>
+  accountAction(cloud, key, actionId);

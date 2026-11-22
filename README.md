@@ -6,7 +6,8 @@ prifly's product no longer does, and it relies on prifly APIs that only an
 extension installed as a _linked local checkout_ is offered. Nothing here is
 meant to be installed by anyone else.
 
-Two parts: account rotation, and usage polling with token renewal.
+Three parts: account rotation, usage polling with token renewal, and Claude
+cloud sessions as sidebar rows.
 
 ## What it does
 
@@ -31,7 +32,7 @@ Two parts: account rotation, and usage polling with token renewal.
   with the setting off: it is the reader's own pick.
 
 The rotation itself calls nothing: it uses only what the host already holds
-(plus the readings the next part reports). It does not touch cloud sessions.
+(plus the readings the next part reports).
 
 Leave "At a limit, continue on the next account" in the Accounts dialog off
 while this runs, so two movers never race.
@@ -86,6 +87,95 @@ Details:
   the rotation's, joined with " · ".
 - **Needs** the linked-checkout `api.limits` (feature `limits-report`).
 
+## Claude cloud sessions: ban risk on the accounts you add
+
+Claude cloud sessions (Anthropic's sandbox, `claude.ai/code`) as real rows in
+prifly's sidebar, ported from prifly's `apps/desktop-host/src/cloud/` at commit
+`35769708`, which the product no longer has.
+
+**This uses Claude Code's OAuth client id (`9d1c250a-...`) outside Claude
+Code**, to log in to an account, to refresh its tokens (User-Agent
+`anthropic-sdk-typescript/prifly`) and to call the undocumented sessions API
+(`/v1/code/sessions`, `/v1/environments`) and, for logins that have no local
+twin, the usage endpoint with the CLI's User-Agent. Anthropic can see that this
+traffic is not Claude Code, so there is a **ban risk on every account you add
+here**. It is kept knowingly, for the developer's own accounts.
+
+**To turn it off**: Settings → Extensions → Claude plus → untick "Claude cloud
+sessions", then reload the extension. Off, `activate` registers no session
+source and no tool, starts no timer, makes no call and says "Cloud sessions are
+off" in the status line. Unticking "Poll usage and renew tokens" also stops the
+cloud logins' usage reads. Removing an account (below) forgets its tokens;
+uninstalling the extension removes all of it.
+
+What you get:
+
+- **Sidebar rows.** Every added account's cloud sessions are listed, each
+  naming its account (`api.sessionSource`), with the extension's icon. They are
+  listed again every minute and when something moves. Rows show the repository
+  as `owner/name@branch`, the model, a state (working, idle, waiting on you,
+  ended) and, for a session parked on a tool call, a permission card to allow or
+  deny. A session's transcript is Claude Code's own stored lines, so prifly draws
+  it as it draws a local one; a prompt you type is shown as your own turn.
+- **Prompt, answer, archive.** Each goes out with the token of the account that
+  created the session (only that account can read or write it); archive also
+  archives it on claude.ai.
+- **Following.** A session you open that is working is read every 3 seconds and
+  prifly is told (`api.sessionSourceChanged(id)`) when it moved; so is a session
+  after you prompt it, until its reply is in (at most 15 minutes). The poll ends
+  on its own.
+- **First listing.** The finished sessions of an account the first time it is
+  listed are left out of the sidebar, so adding an account does not pour months
+  of old sessions in. Prifly's own version filed them in its archive; a session
+  source cannot, so they are simply not listed.
+- **New session.** The New session dialog's "Run on" row for Claude plus takes a
+  GitHub repository (`owner/name` or its URL) and a branch ("" is the
+  repository's default branch, which is read from the API, else `main`) and
+  starts as the selected account, on its usual cloud environment: the
+  `remote.defaultEnvironmentId` Claude Code's `/remote-env` saved in
+  `~/.claude/settings.json`, else the Anthropic-hosted one, else the first that
+  is not a Remote Control bridge. The model is the "Cloud session model"
+  setting (`default`). A cloud session clones from GitHub, so the branch must be
+  pushed; an unpushed one makes a session that fails to clone and its row says
+  so (prifly's own dialog checked the checkout first; a session source is not
+  given one).
+- **`cloud_start` tool.** `mcp__prifly__cloud_start` starts one from another
+  session, with the old `start_session` `cloud` option's arguments flat:
+  `account` (email), `repo`, `branch`, optional `environment` (id or name), plus
+  `prompt`, optional `name` and `model`. It answers with the session id, name,
+  account and claude.ai URL. The old tool also folded the new session under the
+  caller; a session source has no parent link, so it appears beside the others
+  and never wakes its starter.
+- **Usage per account.** A cloud login whose email no local login has is read
+  every 5 minutes with its own token, the same pace and doubling as the CLI
+  logins', and reported with `api.limits.report` under its email. A login with a
+  local twin is not asked twice.
+
+### Add and remove an account
+
+Open the **"Claude cloud accounts"** launcher (cloud icon):
+
+- **"Add a Claude account…"** opens `claude.com` in your browser; approve, and
+  the browser comes back to a one-shot server on `http://localhost:<port>/callback`
+  (PKCE, and the `state` is checked). The tokens go into `api.secrets`, sealed
+  with the vault's device key, never SQLite. If the browser cannot be opened a
+  dialog shows the address.
+- **"Add a Claude account by pasting the code…"** is the fallback for a browser
+  that cannot reach this machine: approve at the address the dialog shows and
+  paste the `code#state` the page gives.
+- Add several accounts; an account added again is refreshed, not duplicated. The
+  newest login is the one new sessions start as. An account row's menu has **Use
+  for new cloud sessions** and **Remove** (forgets its tokens; its sessions
+  leave the sidebar). A row that says "Sign in again" had its refresh token
+  refused: add it again.
+
+Details: tokens are `cloud.account.<id>` in `api.secrets` (the id is local; the
+email is inside), refreshed 5 minutes before expiry by one refresh at a time
+per account (a refresh token is single use). Every call is paced at least 300
+ms apart per account, and a 429 backs off per endpoint family.
+**Needs** features `session-source` and `secrets` (prifly `35769708` or later,
+linked checkout); without them the status line says so and nothing else runs.
+
 ## What it needs from prifly
 
 Prifly's branch `claude-credential-split`, commit `1259b73f` or later (not on
@@ -94,7 +184,9 @@ linked-checkout members (`api.onLimitHit`, `api.continueOn`,
 `api.accountChooser`; features `limit-hit`, `continue-on`, `account-chooser`)
 and the feature **`rotation-facts`**: `AccountInfo.machineId` and `refused`,
 `ExtensionSession.accountId`, `model` and `limitWait`. Without them `activate`
-only sets a status line saying what is missing.
+only sets a status line saying what is missing. Cloud sessions need the
+features `session-source` and `secrets` (commit `35769708` or later) and are
+checked separately: a prifly without them still rotates.
 
 The session's `machine` and an account's `machineId` are taken to be the same
 machine ids (a `Machine` id such as "wsl-ubuntu-20.04", null for this host).
@@ -102,23 +194,24 @@ The chooser answers only this host's logins: a new session starts here.
 
 ## Layout
 
-| File                    | What it is                                                                                                                                                     |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rotation.ts`           | The pure rules: room of an account, the ranking (`mostRoom`, `rankByRoom`), `moveChoices`, which waiting sessions move (`waitsToMove`), machine filter. No api |
-| `rotator.ts`            | The moving: a hit, the poll, the status line. Its api is handed in                                                                                             |
-| `anthropic.ts`          | Every network call (usage read, token refresh) with an injected `fetch`, and the parsing of limits and `cedar_ember` free resets                               |
-| `credentials.ts`        | Reading and atomically writing a login: `.credentials.json`, or the Mac Keychain                                                                               |
-| `renewal.ts`            | Token renewal under the CLI's own lock                                                                                                                         |
-| `usage.ts`              | One login's read: token, renewal on expiry or 401, the usage call                                                                                              |
-| `poller.ts`             | The 5-minute poll: pacing, `api.limits.report`, the status part                                                                                                |
-| `index.ts`              | `activate(api)`: wires the above to `onLimitHit`, `continueOn`, `accountChooser`, `limits.report`, the settings                                                |
-| `prifly-extension.json` | Manifest, with the `autoMove` and `pollUsage` settings                                                                                                         |
-| `test/`                 | Tests over `api.accounts()`-shaped fixtures, a fake api, temp config folders and a fake `fetch` (no test touches `~/.claude` or the network)                   |
+| File                    | What it is                                                                                                                                                                                                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rotation.ts`           | The pure rules: room of an account, the ranking (`mostRoom`, `rankByRoom`), `moveChoices`, which waiting sessions move (`waitsToMove`), machine filter. No api                                                                                                                                    |
+| `rotator.ts`            | The moving: a hit, the poll, the status line. Its api is handed in                                                                                                                                                                                                                                |
+| `anthropic.ts`          | Every network call (usage read, token refresh) with an injected `fetch`, and the parsing of limits and `cedar_ember` free resets                                                                                                                                                                  |
+| `credentials.ts`        | Reading and atomically writing a login: `.credentials.json`, or the Mac Keychain                                                                                                                                                                                                                  |
+| `renewal.ts`            | Token renewal under the CLI's own lock                                                                                                                                                                                                                                                            |
+| `usage.ts`              | One login's read: token, renewal on expiry or 401, the usage call                                                                                                                                                                                                                                 |
+| `poller.ts`             | The 5-minute poll: pacing, `api.limits.report`, the status part                                                                                                                                                                                                                                   |
+| `index.ts`              | `activate(api)`: wires the above to `onLimitHit`, `continueOn`, `accountChooser`, `limits.report`, the settings, and the cloud part; the launcher exports                                                                                                                                         |
+| `cloud/`                | Cloud sessions: `oauth`, `loopback`, `login`, `accounts` (tokens in `api.secrets`), `session-api`, `rows`, `transcript`, `follow`, `state`, `start`, `environments`, `permission`, `first-listing`, `usage`, `source` (the `SessionSource`), `tool` (`cloud_start`), `launcher`, `index` (wiring) |
+| `prifly-extension.json` | Manifest, with the `autoMove`, `pollUsage`, `cloudSessions` and `cloudModel` settings, the icon and the accounts launcher                                                                                                                                                                         |
+| `test/`                 | Tests over `api.accounts()`-shaped fixtures, a fake api, temp config folders and a fake `fetch` (no test touches `~/.claude` or the network)                                                                                                                                                      |
 
 Pure logic is ported from prifly's `packages/wire/src/account-pick.ts`,
 `apps/desktop-host/src/limit-move.ts` and `accounts/continue-on.ts`; polling and
 renewal from `status/usage.ts`, `usage-poll.ts`, `cli-credentials.ts` and
-`cli-token.ts` at prifly master `b7712abf`.
+`cli-token.ts` at prifly master `b7712abf`; cloud from `apps/desktop-host/src/cloud/` at `35769708`.
 
 ## Install it in prifly (Windows host)
 

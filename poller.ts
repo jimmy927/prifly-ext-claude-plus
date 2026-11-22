@@ -54,6 +54,8 @@ export type PollerDeps = {
   status: (text: string) => void;
   log: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
   now?: () => number;
+  /** What the status line says when there is no login to read; the CLI logins' wording when left out. */
+  none?: string;
 };
 
 type LoginState = { failures: number; due: number };
@@ -99,7 +101,7 @@ export class UsagePoller {
     }
     this.last =
       logins.length === 0
-        ? `Usage poll at ${clock(started)}: no login with a config folder on this machine`
+        ? `Usage poll at ${clock(started)}: ${this.deps.none ?? "no login with a config folder on this machine"}`
         : `Last usage poll ${clock(started)}: read ${read} of ${logins.length} logins`;
     this.show();
   }

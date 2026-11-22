@@ -3,7 +3,7 @@
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
-  "description": "A private prifly extension for its developer: Claude account rotation. Never published.",
+  "description": "A private prifly extension for its developer: Claude account rotation, usage polling and cloud sessions. Never published.",
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit",

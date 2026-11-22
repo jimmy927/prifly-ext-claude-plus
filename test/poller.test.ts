@@ -147,8 +147,9 @@ test("activate polls the listed folder once, reports it, and shows the poll besi
   }
   expect(fake.reports.map((report) => report.email)).toEqual(["a@example.com"]);
   expect(fake.reports[0]?.reading.limits).toHaveLength(3);
-  expect(fake.statuses.at(-1)).toBe(
-    `Auto-move is on. Nothing moved yet. · Last usage poll ${clock(fake.reports[0]?.reading.readAt ?? 0)}: read 1 of 1 logins`,
+  // The cloud part's own words (no "session-source" on this fake) follow the rotation's and the poll's.
+  expect(fake.statuses.at(-1)).toStartWith(
+    `Auto-move is on. Nothing moved yet. · Last usage poll ${clock(fake.reports[0]?.reading.readAt ?? 0)}: read 1 of 1 logins · Cloud sessions need`,
   );
 });
 
@@ -170,5 +171,7 @@ test("activate with the setting off makes no call and reads no folder", async ()
   // Neither the usage read nor the renewal of the expired token.
   expect(anthropic.calls).toEqual([]);
   expect(fake.reports).toEqual([]);
-  expect(fake.statuses.at(-1)).toBe("Auto-move is on. Nothing moved yet. · Usage polling is off");
+  expect(fake.statuses.at(-1)).toStartWith(
+    "Auto-move is on. Nothing moved yet. · Usage polling is off · Cloud sessions need",
+  );
 });

@@ -1,8 +1,9 @@
 {
   "id": "claude-plus",
   "name": "Claude plus",
-  "description": "Private: Claude account rotation for its developer. Moves sessions at a usage limit to the account with the most room.",
+  "description": "Private: Claude account rotation, usage polling and Claude cloud sessions for its developer. Moves sessions at a usage limit to the account with the most room.",
   "version": "0.1.0",
+  "icon": "cloud",
   "main": "index.ts",
   "settings": [
     {
@@ -18,6 +19,29 @@
       "description": "Every 5 minutes read each login's plan limits from Anthropic and renew an idle login's token, with the Claude CLI's User-Agent, outside the CLI. The highest ban risk of this extension: turn it off to make no call to Anthropic at all.",
       "type": "boolean",
       "default": true
+    },
+    {
+      "id": "cloudSessions",
+      "label": "Claude cloud sessions",
+      "description": "List the cloud sessions of the accounts added under \"Claude cloud accounts\" in the sidebar, start them from New session and from the cloud_start tool, and read their usage. Its tokens use Claude Code's OAuth client id outside Claude Code: ban risk. Off registers nothing and makes no call. Takes effect when the extension reloads.",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "cloudModel",
+      "label": "Cloud session model",
+      "description": "The model a cloud session started from New session runs on: a Claude model id, or \"default\".",
+      "type": "string",
+      "default": "default",
+      "enabledBy": "cloudSessions"
+    }
+  ],
+  "launch": [
+    {
+      "id": "cloudAccounts",
+      "label": "Claude cloud accounts",
+      "icon": "cloud",
+      "description": "Add and remove the Claude accounts cloud sessions run as. Uses Claude Code's OAuth client id outside Claude Code: ban risk."
     }
   ]
 }
