@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ExtensionModule } from "@prifly/extension-api";
 import { CloudAccounts } from "../../cloud/accounts";
 import { ACCOUNTS_LAUNCHER } from "../../cloud/launcher";
@@ -10,7 +10,17 @@ import { fakeAnthropic, fakeCloudApi, tokenReply } from "./fakes";
 const module: ExtensionModule = extension;
 
 let stop: (() => void) | undefined;
-afterEach(() => stop?.());
+// `activate` wires the real fetch: a test here that reached it would reach Anthropic.
+const realFetch = globalThis.fetch;
+beforeEach(() => {
+  globalThis.fetch = (() => {
+    throw new Error("a test made a real network call");
+  }) as unknown as typeof fetch;
+});
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  stop?.();
+});
 
 const NOW = Date.parse("2026-11-22T12:00:00Z");
 

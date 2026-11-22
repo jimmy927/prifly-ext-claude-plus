@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { CLOUD_START } from "../../cloud/tool";
-import { event, json } from "./fakes";
+import { json } from "./fakes";
 import { type World, world } from "./world";
 
 let current: World | undefined;
@@ -345,5 +345,4 @@ test("without the session-source feature, or without secrets, it only says so", 
     expect(said[0]).toStartWith("Cloud sessions need");
     expect(fake.tools).toEqual([]);
   }
-  expect(event("e", "user", {}).event_type).toBe("user");
 });

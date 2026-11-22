@@ -88,7 +88,11 @@ test("a refused login is said, not reported, and a 429 waits out its own family 
   const limited = world();
   current = limited;
   const token = await limited.connect("a@example.com", "a");
-  limited.usage.set(token, json({ error: "slow down" }, 429, { "Retry-After": "120" }));
+  limited.usage.set(token, json({ error: "slow down" }, 429, { "Retry-After": "3600" }));
+  await limited.handle.usage.poll();
+  expect(usageCalls(limited)).toHaveLength(1);
+  // The poller's own wait (10 min) is over, the server's (an hour) is not: nothing is asked.
+  limited.env.clock.now += 11 * 60_000;
   await limited.handle.usage.poll();
   expect(usageCalls(limited)).toHaveLength(1);
   limited.add(token, "cse_a1", { status_bucket: "working", last_event_at: "2026-11-22T11:59:00Z" });
@@ -102,7 +106,6 @@ test("the cloud logins to poll: those with an email and no local twin", () => {
     refreshToken: "",
     expiresAt: null,
     environmentId: "",
-    lastVerifiedAt: null,
   };
   const logins = cloudLogins(
     [

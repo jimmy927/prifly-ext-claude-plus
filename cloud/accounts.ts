@@ -70,6 +70,26 @@ function parseCredential(raw: string | null): CloudCredential | null {
   }
 }
 
+/** A token reply laid over the row it renews; identity fields only when the reply carries them. */
+function merged(
+  parsed: TokenResponse,
+  previous: CloudCredential | null,
+  fallbackId: string,
+): CloudCredential {
+  return {
+    id: previous?.id ?? fallbackId,
+    accountEmail: parsed.accountEmail === "" ? (previous?.accountEmail ?? "") : parsed.accountEmail,
+    organizationUuid:
+      parsed.organizationUuid === "" ? (previous?.organizationUuid ?? "") : parsed.organizationUuid,
+    token: parsed.accessToken,
+    refreshToken: parsed.refreshToken === "" ? (previous?.refreshToken ?? "") : parsed.refreshToken,
+    expiresAt: parsed.expiresAt,
+    environmentId: previous?.environmentId ?? "",
+    // Tokens that just arrived are the proof the account can sign in.
+    needsSignInAt: null,
+  };
+}
+
 export class CloudAccounts {
   private readonly secrets: ExtensionSecretsApi;
   private readonly deps: AccountDeps;
@@ -129,35 +149,27 @@ export class CloudAccounts {
    * the reply carries them; a refresh reissues credentials without repeating
    * whose they are.
    */
-  async saveTokens(
+  saveTokens(parsed: TokenResponse, existing: CloudCredential | null): Promise<CloudCredential> {
+    return this.serial(() => this.saveNow(parsed, existing));
+  }
+
+  private async saveNow(
     parsed: TokenResponse,
     existing: CloudCredential | null,
   ): Promise<CloudCredential> {
     const all = await this.list();
+    // The row as it is now: a refresh for an account removed meanwhile must not bring it back.
+    const current = existing === null ? null : all.find((row) => row.id === existing.id);
     const previous =
-      existing ??
-      all.find(
-        (row) =>
-          row.accountEmail === parsed.accountEmail &&
-          row.organizationUuid === parsed.organizationUuid,
-      ) ??
-      null;
-    const row: CloudCredential = {
-      id: previous?.id ?? randomUUID(),
-      accountEmail:
-        parsed.accountEmail === "" ? (previous?.accountEmail ?? "") : parsed.accountEmail,
-      organizationUuid:
-        parsed.organizationUuid === ""
-          ? (previous?.organizationUuid ?? "")
-          : parsed.organizationUuid,
-      token: parsed.accessToken,
-      refreshToken:
-        parsed.refreshToken === "" ? (previous?.refreshToken ?? "") : parsed.refreshToken,
-      expiresAt: parsed.expiresAt,
-      environmentId: previous?.environmentId ?? "",
-      // Tokens that just arrived are the proof the account can sign in.
-      needsSignInAt: null,
-    };
+      existing === null
+        ? (all.find(
+            (row) =>
+              row.accountEmail === parsed.accountEmail &&
+              row.organizationUuid === parsed.organizationUuid,
+          ) ?? null)
+        : (current ?? null);
+    const row = merged(parsed, previous, existing?.id ?? randomUUID());
+    if (existing !== null && current === undefined) return row;
     await this.write(row);
     // The first account connected is the selected one; a spare never steals the selection.
     if (all.length === 0 || (await this.secrets.get(SELECTED_KEY)) === null) {
@@ -167,23 +179,34 @@ export class CloudAccounts {
   }
 
   /** Forget one login and its tokens. */
-  async remove(id: string): Promise<void> {
-    await this.secrets.set(`${ACCOUNT_PREFIX}${id}`, null);
-    if ((await this.secrets.get(SELECTED_KEY)) === id) await this.secrets.set(SELECTED_KEY, null);
+  remove(id: string): Promise<void> {
+    return this.serial(async () => {
+      await this.secrets.set(`${ACCOUNT_PREFIX}${id}`, null);
+      if ((await this.secrets.get(SELECTED_KEY)) === id) {
+        await this.secrets.set(SELECTED_KEY, null);
+      }
+    });
   }
 
   /**
-   * Change fields of one stored row. Serialized, since it reads the row and
-   * writes it back whole: two of them at once would lose one's change, and a
-   * lost refresh token is a login the reader has to redo.
+   * Every read-modify-write of a stored row goes through this one chain: two
+   * at once would lose one's change, and a lost refresh token (the spent one
+   * written back over the new) is a login the reader has to redo.
    */
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.writes.then(work);
+    this.writes = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
   private update(id: string, change: Partial<CloudCredential>): Promise<void> {
-    const next = this.writes.then(async () => {
+    return this.serial(async () => {
       const row = await this.get(id);
       if (row !== null) await this.write({ ...row, ...change });
     });
-    this.writes = next.catch(() => undefined);
-    return next;
   }
 
   /** Remember that this account's refresh token is dead, so it is asked no more. */

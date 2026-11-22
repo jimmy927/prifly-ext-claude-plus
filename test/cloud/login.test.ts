@@ -270,3 +270,57 @@ test("removing an account deletes its secret and the selection that named it", a
   expect([...secrets.store.keys()]).toEqual([]);
   expect(await accounts.selected()).toBeNull();
 });
+
+test("a refresh and a write to the same row at once keep the new refresh token", async () => {
+  const secrets = fakeSecrets();
+  // Every read yields, so unserialized read-modify-writes would interleave.
+  const yielding = {
+    ...secrets,
+    get: async (key: string) => {
+      await Bun.sleep(1);
+      return secrets.get(key);
+    },
+  };
+  const anthropic = fakeAnthropic((call) =>
+    call.path === "/v1/oauth/token"
+      ? { access_token: "fresh", refresh_token: "refresh-new", expires_in: 28_800 }
+      : undefined,
+  );
+  const accounts = new CloudAccounts(yielding, { fetch: anthropic.fetch, now: () => NOW });
+  const saved = await accounts.saveTokens(
+    readTokens(JSON.stringify(tokenReply("a@example.com", "a1", 60)), NOW),
+    null,
+  );
+  await Promise.all([
+    accounts.authFor(saved),
+    accounts.saveEnvironmentId(saved.id, "env_1"),
+    accounts.saveEnvironmentId(saved.id, "env_2"),
+  ]);
+  expect(await accounts.get(saved.id)).toMatchObject({
+    token: "fresh",
+    refreshToken: "refresh-new",
+    environmentId: "env_2",
+  });
+});
+
+test("a refresh that finishes after its account was removed does not bring it back", async () => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const slow = async () => {
+    await gate;
+    return json({ access_token: "fresh", refresh_token: "refresh-new", expires_in: 28_800 });
+  };
+  const accounts = new CloudAccounts(fakeSecrets(), { fetch: slow, now: () => NOW });
+  const saved = await accounts.saveTokens(
+    readTokens(JSON.stringify(tokenReply("a@example.com", "a1", 60)), NOW),
+    null,
+  );
+  const refreshing = accounts.authFor(saved);
+  await Bun.sleep(1);
+  await accounts.remove(saved.id);
+  release();
+  await refreshing;
+  expect(await accounts.list()).toEqual([]);
+});
