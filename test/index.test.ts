@@ -37,7 +37,9 @@ test("a limit hit continues the session on the account with the most room", asyn
   fake.sessions.set("s1", { title: "fix the bug", accountId: "hot" });
   await fake.hit(hit("s1", "hot"));
   expect(fake.moves).toEqual([{ sessionId: "s1", accountId: "huboten.odi" }]);
-  expect(fake.statuses.at(-1)).toBe(`Moved 'fix the bug' to huboten.odi at ${clock(Date.now())}`);
+  expect(fake.statuses.at(-1)).toStartWith(
+    `Moved 'fix the bug' to huboten.odi at ${clock(Date.now())}`,
+  );
 });
 
 test("with auto-move off a limit hit does nothing", async () => {
@@ -46,7 +48,7 @@ test("with auto-move off a limit hit does nothing", async () => {
   await activated(fake);
   await fake.hit(hit("s1", "hot"));
   expect(fake.moves).toEqual([]);
-  expect(fake.statuses.at(-1)).toBe("Auto-move is off");
+  expect(fake.statuses.at(-1)).toStartWith("Auto-move is off");
 });
 
 test("a hit moves nothing when no other account has room", async () => {

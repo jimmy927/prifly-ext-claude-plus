@@ -6,7 +6,7 @@ prifly's product no longer does, and it relies on prifly APIs that only an
 extension installed as a _linked local checkout_ is offered. Nothing here is
 meant to be installed by anyone else.
 
-This is the first part: account rotation.
+Two parts: account rotation, and usage polling with token renewal.
 
 ## What it does
 
@@ -30,11 +30,60 @@ This is the first part: account rotation.
   `Moved 'fix the bug' to huboten.odi at 14:02`. The chooser stays offered
   with the setting off: it is the reader's own pick.
 
-It does not poll limits from Anthropic, renew tokens, change the User-Agent or
-touch cloud sessions; it uses only what the host already holds.
+The rotation itself calls nothing: it uses only what the host already holds
+(plus the readings the next part reports). It does not touch cloud sessions.
 
 Leave "At a limit, continue on the next account" in the Accounts dialog off
 while this runs, so two movers never race.
+
+## Usage polling and token renewal: the highest ban risk
+
+**These parts carry the highest ban risk on your own accounts.** Unlike the
+rotation, they call Anthropic's endpoints from outside the Claude CLI,
+presenting themselves as one:
+
+- every 5 minutes, for each login, `GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1`
+  with that login's own access token and the User-Agent
+  `claude-cli/<version> (external, cli)` (the version of the installed
+  `claude`), which is what makes the "Reset for free" offer come back;
+- for a login whose token is expired or answered 401, `POST
+  https://platform.claude.com/v1/oauth/token` with `grant_type=refresh_token`
+  and the User-Agent `anthropic-sdk-typescript/prifly`, the new tokens written
+  back to the login's `.credentials.json` (or the Mac Keychain).
+
+Anthropic can see that this traffic is not the CLI, and a refresh token spent
+outside the CLI is a real login change on the account. prifly's product used to
+do exactly this and no longer does; it is kept here knowingly, for the
+developer's own logins only.
+
+**To turn it off**: Settings → Extensions → Claude plus → untick "Poll usage
+and renew tokens". Polling and renewal both stop at once (the next poll does
+nothing, no token is touched, no call goes to Anthropic) and the status line
+says "Usage polling is off". Leaving "Config folders" empty also polls nothing.
+Uninstalling the extension removes all of it. Rotation keeps working on what
+the host reads itself.
+
+Details:
+
+- **Which logins.** prifly's extension API gives an extension each account's
+  email, limits and facts, but **not its config folder**, and this extension
+  does not guess folders. So you list them under "Config folders", one
+  `email=folder` per line (`me@example.com=/home/me/.claude`); the email is
+  what `api.limits.report` files the reading under. When prifly exposes the
+  folder on `AccountInfo`, `index.ts`'s `logins` is the one place to read it
+  from.
+- **Pacing.** A login that fails (a 429, offline, a refused token) is asked
+  again after 10 minutes, then 20, up to 30, and back to 5 after a good read.
+  A failed read is not reported: the host keeps the last good one.
+- **Never races a running Claude Code.** Renewal takes the CLI's own locks
+  (`<folder>/.oauth_refresh.lock`, `<folder>.lock`) first; while a Claude Code
+  holds one nothing is posted and that login is read again next round. Inside
+  the lock the file is read again and a token someone else just renewed is used,
+  and a renewed pair is written back (atomically, owner-only) only if the stored
+  refresh token is still the one that was spent.
+- **Status.** The line reads `Last usage poll 14:05: read 3 of 3 logins` beside
+  the rotation's, joined with " · ".
+- **Needs** the linked-checkout `api.limits` (feature `limits-report`).
 
 ## What it needs from prifly
 
@@ -56,12 +105,19 @@ The chooser answers only this host's logins: a new session starts here.
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `rotation.ts`           | The pure rules: room of an account, the ranking (`mostRoom`, `rankByRoom`), `moveChoices`, which waiting sessions move (`waitsToMove`), machine filter. No api |
 | `rotator.ts`            | The moving: a hit, the poll, the status line. Its api is handed in                                                                                             |
-| `index.ts`              | `activate(api)`: wires the above to `onLimitHit`, `continueOn`, `accountChooser`, the setting                                                                  |
-| `prifly-extension.json` | Manifest, with the `autoMove` setting                                                                                                                          |
-| `test/`                 | Tests over `api.accounts()`-shaped fixtures and a fake api                                                                                                     |
+| `anthropic.ts`          | Every network call (usage read, token refresh) with an injected `fetch`, and the parsing of limits and `cedar_ember` free resets                               |
+| `credentials.ts`        | Reading and atomically writing a login: `.credentials.json`, or the Mac Keychain                                                                               |
+| `renewal.ts`            | Token renewal under the CLI's own lock                                                                                                                         |
+| `usage.ts`              | One login's read: token, renewal on expiry or 401, the usage call                                                                                              |
+| `poller.ts`             | The 5-minute poll: pacing, `api.limits.report`, the status part                                                                                                |
+| `index.ts`              | `activate(api)`: wires the above to `onLimitHit`, `continueOn`, `accountChooser`, `limits.report`, the settings                                                |
+| `prifly-extension.json` | Manifest, with the `autoMove`, `pollUsage` and `configDirs` settings                                                                                           |
+| `test/`                 | Tests over `api.accounts()`-shaped fixtures, a fake api, temp config folders and a fake `fetch` (no test touches `~/.claude` or the network)                   |
 
 Pure logic is ported from prifly's `packages/wire/src/account-pick.ts`,
-`apps/desktop-host/src/limit-move.ts` and `accounts/continue-on.ts`.
+`apps/desktop-host/src/limit-move.ts` and `accounts/continue-on.ts`; polling and
+renewal from `status/usage.ts`, `usage-poll.ts`, `cli-credentials.ts` and
+`cli-token.ts` at prifly master `b7712abf`.
 
 ## Install it in prifly (Windows host)
 

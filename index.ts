@@ -7,7 +7,11 @@
  * - sessions already waiting at a limit move once another account has room
  *   (a poll of `api.accounts()`, which asks no network);
  * - new sessions can start on the account with the most room
- *   (`api.accountChooser`, the Accounts dialog's "Next session" select).
+ *   (`api.accountChooser`, the Accounts dialog's "Next session" select);
+ * - every five minutes each login's usage is read and reported
+ *   (`poller.ts`, `usage.ts`, `api.limits.report`), and an idle login's token
+ *   renewed (`renewal.ts`): the highest-risk part; the "Poll usage and renew
+ *   tokens" setting turns it off (README).
  *
  * The four members are offered to an extension installed as a linked checkout
  * only; on any other install `activate` says so in the status line and does
@@ -17,8 +21,12 @@
  */
 
 import type { ExtensionApi } from "@prifly/extension-api";
+import { cliUserAgent, parseVersion } from "./anthropic";
+import { credentialIO } from "./credentials";
+import { EVERY_MS, parseLogins, UsagePoller } from "./poller";
 import { mostRoom } from "./rotation";
 import { POLL_MS, Rotator } from "./rotator";
+import { readLogin } from "./usage";
 
 /** The label of the option in the Accounts dialog's "Next session" select. */
 export const CHOOSER_LABEL = "Most room (claude-plus)";
@@ -26,6 +34,63 @@ export const CHOOSER_LABEL = "Most room (claude-plus)";
 /** The manifest's `autoMove` setting; on when the host has no settings at all. */
 function autoMoveOn(api: ExtensionApi): boolean {
   return api.settings?.["autoMove"] !== false;
+}
+
+/** The manifest's `pollUsage` setting: polling and renewal, on when the host has no settings. */
+function pollUsageOn(api: ExtensionApi): boolean {
+  return api.settings?.["pollUsage"] !== false;
+}
+
+/** The installed CLI's version from `claude --version`, once; "0.0.0" when it cannot be read. */
+function cliVersion(): () => Promise<string> {
+  let version: Promise<string> | null = null;
+  return () => {
+    version ??= (async () => {
+      try {
+        const child = Bun.spawn(["claude", "--version"], {
+          stdout: "pipe",
+          stderr: "ignore",
+          windowsHide: true,
+        });
+        return parseVersion(await new Response(child.stdout).text()) ?? "0.0.0";
+      } catch {
+        return "0.0.0";
+      }
+    })();
+    return version;
+  };
+}
+
+/** The status line: the rotation's part and the usage poll's, side by side. */
+function statusLine(api: ExtensionApi): (part: "rotation" | "usage") => (text: string) => void {
+  const parts = { rotation: "", usage: "" };
+  return (part) => (text) => {
+    parts[part] = text;
+    api.status?.([parts.rotation, parts.usage].filter((each) => each !== "").join(" · "));
+  };
+}
+
+/** The usage poll over the real fetch and credential files; null where `api.limits` is missing. */
+function usagePoller(api: ExtensionApi, status: (text: string) => void): UsagePoller | null {
+  const limits = api.limits;
+  if (limits === undefined) {
+    status('Usage polling needs "limits-report" (install this as a linked checkout)');
+    return null;
+  }
+  const version = cliVersion();
+  const deps = {
+    fetch: (url: string, init?: RequestInit) => fetch(url, init),
+    io: credentialIO(),
+    userAgent: async () => cliUserAgent(await version()),
+  };
+  return new UsagePoller({
+    enabled: () => pollUsageOn(api),
+    logins: () => parseLogins(String(api.settings?.["configDirs"] ?? "")),
+    read: (configDir, now) => readLogin(deps, configDir, now),
+    report: (email, reading) => limits.report(email, reading),
+    status,
+    log: (event, fields) => api.log(event, fields),
+  });
 }
 
 export async function activate(api: ExtensionApi): Promise<() => void> {
@@ -46,13 +111,14 @@ export async function activate(api: ExtensionApi): Promise<() => void> {
     api.log("missing_api", {});
     return () => undefined;
   }
+  const say = statusLine(api);
   const rotator = new Rotator({
     enabled: () => autoMoveOn(api),
     accounts: () => api.accounts(),
     sessions: () => api.sessions(),
     session: (id) => api.session(id),
     continueOn: (sessionId, accountId) => continueOn(sessionId, accountId),
-    status: (text) => api.status?.(text),
+    status: say("rotation"),
     log: (event, fields) => api.log(event, fields),
   });
   onLimitHit((hit) => {
@@ -65,14 +131,20 @@ export async function activate(api: ExtensionApi): Promise<() => void> {
     // New sessions start on this host: its own logins only.
     choose: () => mostRoom(api.accounts(), { machine: null })?.account.id ?? null,
   });
-  api.onSettings?.(() => rotator.show());
-  const timer = setInterval(() => {
-    rotator.poll().catch((caught: unknown) => {
-      api.log("poll_failed", {
-        message: caught instanceof Error ? caught.message : String(caught),
-      });
-    });
-  }, POLL_MS);
-  api.log("activated", { autoMove: autoMoveOn(api), pollMs: POLL_MS });
-  return () => clearInterval(timer);
+  const poller = usagePoller(api, say("usage"));
+  api.onSettings?.(() => {
+    rotator.show();
+    poller?.show();
+  });
+  const failed = (event: string) => (caught: unknown) => {
+    api.log(event, { message: caught instanceof Error ? caught.message : String(caught) });
+  };
+  const timer = setInterval(() => rotator.poll().catch(failed("poll_failed")), POLL_MS);
+  const usageTimer = setInterval(() => poller?.poll().catch(failed("usage_poll_failed")), EVERY_MS);
+  poller?.poll().catch(failed("usage_poll_failed"));
+  api.log("activated", { autoMove: autoMoveOn(api), pollUsage: pollUsageOn(api), pollMs: POLL_MS });
+  return () => {
+    clearInterval(timer);
+    clearInterval(usageTimer);
+  };
 }

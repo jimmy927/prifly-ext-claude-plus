@@ -11,6 +11,21 @@
       "description": "When a session stops at a usage limit, continue it on the account with the most room; sessions already waiting move once another account has room. Leave the Accounts dialog's own \"continue on the next account\" off while this is on.",
       "type": "boolean",
       "default": true
+    },
+    {
+      "id": "pollUsage",
+      "label": "Poll usage and renew tokens",
+      "description": "Every 5 minutes read each login's plan limits from Anthropic and renew an idle login's token, with the Claude CLI's User-Agent, outside the CLI. The highest ban risk of this extension: turn it off to make no call to Anthropic at all.",
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "configDirs",
+      "label": "Config folders",
+      "description": "The logins to poll, one per line as email=folder, e.g. me@example.com=/home/me/.claude. prifly does not tell extensions where a login's folder is, so they are listed here.",
+      "type": "string",
+      "default": "",
+      "enabledBy": "pollUsage"
     }
   ]
 }

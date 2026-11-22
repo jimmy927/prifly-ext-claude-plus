@@ -11,6 +11,7 @@ import type {
   ExtensionApi,
   ExtensionLimitHit,
   ExtensionSession,
+  LimitsReading,
 } from "@prifly/extension-api";
 
 export type FakeRotationApi = {
@@ -18,6 +19,8 @@ export type FakeRotationApi = {
   /** Every `continueOn(sessionId, accountId)` call, in order. */
   moves: { sessionId: string; accountId: string }[];
   statuses: string[];
+  /** Every `limits.report(email, reading)` call, in order. */
+  reports: { email: string; reading: LimitsReading }[];
   logs: string[];
   /** The handler `onLimitHit` was given. */
   hit: (hit: ExtensionLimitHit) => Promise<void>;
@@ -25,7 +28,7 @@ export type FakeRotationApi = {
   /** Accounts and sessions the api answers with; replace them between steps. */
   accounts: AccountInfo[];
   sessions: Map<string, Partial<ExtensionSession>>;
-  settings: Record<string, boolean>;
+  settings: Record<string, boolean | string>;
   /** What `continueOn` answers per account id; ok when absent. */
   answers: Map<string, ContinueOnResult>;
 };
@@ -37,6 +40,7 @@ export function fakeRotationApi(accounts: AccountInfo[], linked = true): FakeRot
     api: undefined as unknown as ExtensionApi,
     moves: [],
     statuses: [],
+    reports: [],
     logs: [],
     hit: async (hit) => {
       handler?.(hit);
@@ -46,7 +50,7 @@ export function fakeRotationApi(accounts: AccountInfo[], linked = true): FakeRot
     chooser: () => chooser,
     accounts,
     sessions: new Map(),
-    settings: { autoMove: true },
+    settings: { autoMove: true, pollUsage: false },
     answers: new Map(),
   };
   const session = (id: string) =>
@@ -70,6 +74,9 @@ export function fakeRotationApi(accounts: AccountInfo[], linked = true): FakeRot
     log: (event: string) => void fake.logs.push(event),
   };
   const linkedApi = {
+    limits: {
+      report: (email: string, reading: LimitsReading) => void fake.reports.push({ email, reading }),
+    },
     onLimitHit: (given: (hit: ExtensionLimitHit) => void) => {
       handler = given;
     },
