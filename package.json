@@ -11,7 +11,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.14",
-    "@prifly/extension-api": "file:/home/jimmy/src/prifly.worktrees/claude-credential-split/packages/extension-api",
+    "@prifly/extension-api": "file:/home/jimmy/src/prifly/packages/extension-api",
     "@types/bun": "^1.1.14",
     "typescript": "^7.0.2"
   }
