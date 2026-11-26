@@ -85,6 +85,15 @@ Details:
   refresh token is still the one that was spent.
 - **Status.** The line reads `Last usage poll 14:05: read 3 of 3 logins` beside
   the rotation's, joined with " · ".
+- **Free resets.** The "Reset for free" grants (`cedar_ember`, claude.ai
+  Settings → Usage) the same read returns are shown as a status-bar item of
+  this extension (the host no longer carries them), e.g. `↺ jimmy, erik: 1 free
+  reset each · ends Sat` (or `↺ jimmy 2, erik 1 free resets · ends Sat` when the
+  counts differ), its hover one line per account: email, resets left, usable now
+  or not, the end in CET (Europe/Stockholm). Updated after each poll; a failed
+  read keeps the last value until its end passes, an ended grant is dropped, no
+  grant or polling off means no item. Only the CLI logins are shown, not cloud
+  accounts.
 - **Needs** the linked-checkout `api.limits` (feature `limits-report`).
 
 ## Claude cloud sessions: ban risk on the accounts you add
@@ -203,6 +212,7 @@ The chooser answers only this host's logins: a new session starts here.
 | `renewal.ts`            | Token renewal under the CLI's own lock                                                                                                                                                                                                                                                            |
 | `usage.ts`              | One login's read: token, renewal on expiry or 401, the usage call                                                                                                                                                                                                                                 |
 | `poller.ts`             | The 5-minute poll: pacing, `api.limits.report`, the status part                                                                                                                                                                                                                                   |
+| `freeResets.ts`         | The free resets as a status-bar item: the last value per email, the expiry, the line and tooltip text. Pure, no api                                                                                                                                                                               |
 | `index.ts`              | `activate(api)`: wires the above to `onLimitHit`, `continueOn`, `accountChooser`, `limits.report`, the settings, and the cloud part; the launcher exports                                                                                                                                         |
 | `cloud/`                | Cloud sessions: `oauth`, `loopback`, `login`, `accounts` (tokens in `api.secrets`), `session-api`, `rows`, `transcript`, `follow`, `state`, `start`, `environments`, `permission`, `first-listing`, `usage`, `source` (the `SessionSource`), `tool` (`cloud_start`), `launcher`, `index` (wiring) |
 | `prifly-extension.json` | Manifest, with the `autoMove`, `pollUsage`, `cloudSessions` and `cloudModel` settings, the icon and the accounts launcher                                                                                                                                                                         |

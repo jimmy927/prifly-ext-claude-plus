@@ -8,6 +8,7 @@ import type {
   AccountChooser,
   AccountInfo,
   ContinueOnResult,
+  Decoration,
   ExtensionApi,
   ExtensionLimitHit,
   ExtensionSession,
@@ -19,6 +20,8 @@ export type FakeRotationApi = {
   /** Every `continueOn(sessionId, accountId)` call, in order. */
   moves: { sessionId: string; accountId: string }[];
   statuses: string[];
+  /** The status-bar items of every `show(…, statusBar)` call, in order. */
+  shown: Decoration[][];
   /** Every `limits.report(email, reading)` call, in order. */
   reports: { email: string; reading: LimitsReading }[];
   logs: string[];
@@ -40,6 +43,7 @@ export function fakeRotationApi(accounts: AccountInfo[], linked = true): FakeRot
     api: undefined as unknown as ExtensionApi,
     moves: [],
     statuses: [],
+    shown: [],
     reports: [],
     logs: [],
     hit: async (hit) => {
@@ -71,6 +75,7 @@ export function fakeRotationApi(accounts: AccountInfo[], linked = true): FakeRot
     },
     onSettings: () => undefined,
     status: (text: string) => void fake.statuses.push(text),
+    show: (_bySession: unknown, statusBar: Decoration[]) => void fake.shown.push(statusBar),
     log: (event: string) => void fake.logs.push(event),
   };
   const linkedApi = {

@@ -8,6 +8,7 @@
  */
 
 import type { AccountInfo, LimitsReading } from "@prifly/extension-api";
+import type { FreeReset } from "./freeResets";
 import { clock } from "./rotator";
 import type { LoginRead } from "./usage";
 
@@ -50,6 +51,10 @@ export type PollerDeps = {
   logins: () => Login[];
   read: (configDir: string, now: number) => Promise<LoginRead>;
   report: (email: string, reading: LimitsReading) => void;
+  /** A good read's free resets (null: no grant), as `report` is called with its reading. */
+  freeReset?: (email: string, freeReset: FreeReset | null) => void;
+  /** After each round, a failed read or not: the free-resets item is said again. */
+  roundDone?: () => void;
   /** Called with this part of the status line; "" when there is nothing to say. */
   status: (text: string) => void;
   log: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
@@ -104,6 +109,7 @@ export class UsagePoller {
         ? `Usage poll at ${clock(started)}: ${this.deps.none ?? "no login with a config folder on this machine"}`
         : `Last usage poll ${clock(started)}: read ${read} of ${logins.length} logins`;
     this.show();
+    this.deps.roundDone?.();
   }
 
   private async readOne(login: Login, state: LoginState): Promise<boolean> {
@@ -115,6 +121,7 @@ export class UsagePoller {
     this.states.set(login.email, state);
     if (result.kind === "read") {
       this.deps.report(login.email, result.reading);
+      this.deps.freeReset?.(login.email, result.freeReset);
       this.deps.log("usage_read", { email: login.email, limits: result.reading.limits.length });
       return true;
     }

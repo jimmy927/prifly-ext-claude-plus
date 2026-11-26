@@ -47,6 +47,5 @@ export function account(
             limit("7d", options.week ?? 0, options.resetsAt ?? null, "Weekly, all models"),
             ...(options.extra ?? []),
           ],
-    freeResets: null,
   };
 }

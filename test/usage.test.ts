@@ -39,7 +39,6 @@ test("a poll reads .credentials.json, sends the CLI User-Agent and parses limits
     kind: "read",
     reading: {
       readAt: NOW,
-      freeResets: FREE,
       limits: [
         {
           label: "5h",
@@ -64,6 +63,7 @@ test("a poll reads .credentials.json, sends the CLI User-Agent and parses limits
         },
       ],
     },
+    freeReset: FREE,
   });
 });
 

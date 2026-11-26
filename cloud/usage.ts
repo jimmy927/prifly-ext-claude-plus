@@ -51,12 +51,8 @@ export async function readCloudUsage(
   if (credential === null) return failed("the cloud login is gone");
   try {
     const body = await api.fetchAccountUsage(await accounts.authFor(credential));
-    const reading: LimitsReading = {
-      limits: limitsOf(body),
-      readAt: now,
-      freeResets: freeResetOf(body),
-    };
-    return { kind: "read", reading };
+    const reading: LimitsReading = { limits: limitsOf(body), readAt: now };
+    return { kind: "read", reading, freeReset: freeResetOf(body) };
   } catch (error) {
     const refused = refusalOf(error);
     if (refused !== "") return failed(refused, true);

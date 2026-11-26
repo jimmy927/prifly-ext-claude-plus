@@ -6,7 +6,8 @@
  * User-Agent (usage) or the SDK's (renewal), as prifly's product did.
  */
 
-import type { AccountFreeReset, AccountLimitInfo } from "@prifly/extension-api";
+import type { AccountLimitInfo } from "@prifly/extension-api";
+import type { FreeReset } from "./freeResets";
 
 /** `fetch` as these calls use it. */
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -175,7 +176,7 @@ type RawGrant = { resets_left?: unknown; usable_now?: unknown; ends_at?: unknown
  * every grant that still has one, `usableNow`/`endsAt` from the one ending
  * soonest. Null with no live grant, or where `cedar_ember` is null.
  */
-export function freeResetOf(body: unknown): AccountFreeReset | null {
+export function freeResetOf(body: unknown): FreeReset | null {
   const cedar =
     typeof body === "object" && body !== null && "cedar_ember" in body
       ? (body.cedar_ember as { grants?: unknown } | null)

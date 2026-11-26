@@ -1,17 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ExtensionModule, LimitsReading } from "@prifly/extension-api";
+import { FREE_RESETS_KEY } from "../freeResets";
 import * as extension from "../index";
 import { AT_MOST_MS, EVERY_MS, loginsOf, nextDelay, UsagePoller } from "../poller";
 import { clock } from "../rotator";
 import type { LoginRead } from "../usage";
 import { fakeRotationApi } from "./fake-rotation-api";
 import { account } from "./fixtures";
-import { cleanFolders, fakeAnthropic, folder, NOW } from "./folders";
+import { cleanFolders, fakeAnthropic, folder, NOW, USAGE_BODY } from "./folders";
 
 afterEach(cleanFolders);
 
-const READING: LimitsReading = { limits: [], readAt: 1, freeResets: null };
-const GOOD: LoginRead = { kind: "read", reading: READING };
+const READING: LimitsReading = { limits: [], readAt: 1 };
+const GOOD: LoginRead = { kind: "read", reading: READING, freeReset: null };
 const BAD: LoginRead = { kind: "failed", error: "429", refused: false, signedOut: false };
 
 function poller(
@@ -174,4 +175,56 @@ test("activate with the setting off makes no call and reads no folder", async ()
   expect(fake.statuses.at(-1)).toStartWith(
     "Auto-move is on. Nothing moved yet. · Usage polling is off · Cloud sessions need",
   );
+  // No item with polling off.
+  expect(fake.shown.every((items) => items.length === 0)).toBe(true);
+});
+
+test("a poll hands each good read's free resets on, and says the round is done even when a read failed", async () => {
+  const free = { left: 1, usableNow: true, endsAt: 5 };
+  const seen = { free: [] as [string, unknown][], rounds: 0 };
+  const instance = new UsagePoller({
+    enabled: () => true,
+    logins: () => [
+      { email: "a@x", configDir: "/dir/a", refused: false },
+      { email: "b@x", configDir: "/dir/b", refused: false },
+    ],
+    read: async (dir) => (dir === "/dir/a" ? { ...GOOD, freeReset: free } : BAD),
+    report: () => undefined,
+    freeReset: (email, value) => void seen.free.push([email, value]),
+    roundDone: () => void seen.rounds++,
+    status: () => undefined,
+    log: () => undefined,
+  });
+  await instance.poll();
+  expect(seen.free).toEqual([["a@x", free]]);
+  expect(seen.rounds).toBe(1);
+});
+
+test("activate shows the free resets as a status-bar item after the poll, and clears it on stop", async () => {
+  const anthropic = fakeAnthropic("old-access");
+  const endsAt = new Date(Date.now() + 3 * 24 * 3_600_000).toISOString();
+  anthropic.usage = () =>
+    Response.json({
+      ...USAGE_BODY,
+      cedar_ember: { grants: [{ resets_left: 1, usable_now: true, ends_at: endsAt }] },
+    });
+  const fake = fakeRotationApi([account("a", { configDir: folder() })]);
+  fake.settings["pollUsage"] = true;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((url: string, init?: RequestInit) =>
+    anthropic.fetch(url, init)) as unknown as typeof fetch;
+  let stop: (() => void) | undefined;
+  try {
+    stop = (await module.activate(fake.api)) ?? undefined;
+    await until(() => fake.shown.some((items) => items.length > 0));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  const item = fake.shown.findLast((items) => items.length > 0)?.[0];
+  expect(item?.key).toBe(FREE_RESETS_KEY);
+  expect(item?.label).toStartWith("↺ a: 1 free reset · ends ");
+  expect(item?.details[0]).toStartWith("a@example.com: 1 free reset left, usable now, ends ");
+  expect(item?.details[0]).toMatch(/CES?T$/);
+  stop?.();
+  expect(fake.shown.at(-1)).toEqual([]);
 });

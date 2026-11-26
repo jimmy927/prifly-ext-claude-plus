@@ -16,11 +16,15 @@ import {
   usageRefusal,
 } from "./anthropic";
 import { type CredentialIO, NotSignedInError } from "./credentials";
+import type { FreeReset } from "./freeResets";
 import { expiresSoon, oauthOf, renewCliToken } from "./renewal";
 
-/** A read: the reading to report, or why there is none right now. */
+/**
+ * A read: the reading to report and the free resets beside it (the host's
+ * reading has no room for them), or why there is none right now.
+ */
 export type LoginRead =
-  | { kind: "read"; reading: LimitsReading }
+  | { kind: "read"; reading: LimitsReading; freeReset: FreeReset | null }
   | { kind: "failed"; error: string; refused: boolean; signedOut: boolean };
 
 export type UsageDeps = {
@@ -50,7 +54,8 @@ async function answered(response: Response, now: number): Promise<LoginRead> {
   const body: unknown = await response.json();
   return {
     kind: "read",
-    reading: { limits: limitsOf(body), readAt: now, freeResets: freeResetOf(body) },
+    reading: { limits: limitsOf(body), readAt: now },
+    freeReset: freeResetOf(body),
   };
 }
 

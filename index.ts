@@ -30,6 +30,7 @@ import { cliUserAgent, parseVersion } from "./anthropic";
 import { type CloudHandle, cloudOn, realSeams, startCloud } from "./cloud";
 import { accountAction, accountChoices, pickAccountRow, type Unavailable } from "./cloud/launcher";
 import { credentialIO } from "./credentials";
+import { FreeResetsState, freeResetsItem } from "./freeResets";
 import { EVERY_MS, loginsOf, UsagePoller } from "./poller";
 import { mostRoom } from "./rotation";
 import { POLL_MS, Rotator } from "./rotator";
@@ -90,8 +91,31 @@ function cloudUserAgent(): () => Promise<string> {
   return async () => cliUserAgent(await version());
 }
 
+/**
+ * The free-resets status-bar item: what each poll read is kept here, and said
+ * with `api.show` after each round and when the settings change. No item with
+ * the polling setting off.
+ */
+function freeResetsLine(api: ExtensionApi) {
+  const state = new FreeResetsState();
+  return {
+    record: (email: string, reset: Parameters<FreeResetsState["set"]>[1]) =>
+      state.set(email, reset),
+    render: () => {
+      const item = pollUsageOn(api) ? freeResetsItem(state, Date.now()) : null;
+      api.show({}, item === null ? [] : [item]);
+    },
+  };
+}
+
+type FreeResetsLine = ReturnType<typeof freeResetsLine>;
+
 /** The usage poll over the real fetch and credential files; null where `api.limits` is missing. */
-function usagePoller(api: ExtensionApi, status: (text: string) => void): UsagePoller | null {
+function usagePoller(
+  api: ExtensionApi,
+  status: (text: string) => void,
+  freeResets: FreeResetsLine,
+): UsagePoller | null {
   const limits = api.limits;
   if (limits === undefined) {
     status('Usage polling needs "limits-report" (install this as a linked checkout)');
@@ -108,6 +132,8 @@ function usagePoller(api: ExtensionApi, status: (text: string) => void): UsagePo
     logins: () => loginsOf(api.accounts()),
     read: (configDir, now) => readLogin(deps, configDir, now),
     report: (email, reading) => limits.report(email, reading),
+    freeReset: freeResets.record,
+    roundDone: freeResets.render,
     status,
     log: (event, fields) => api.log(event, fields),
   });
@@ -153,7 +179,8 @@ function activateRotation(api: ExtensionApi, say: Say): Parts | null {
     // New sessions start on this host: its own logins only.
     choose: () => mostRoom(api.accounts(), { machine: null })?.account.id ?? null,
   });
-  const poller = usagePoller(api, say("usage"));
+  const freeResets = freeResetsLine(api);
+  const poller = usagePoller(api, say("usage"), freeResets);
   const failed = (event: string) => (caught: unknown) => {
     api.log(event, { message: caught instanceof Error ? caught.message : String(caught) });
   };
@@ -165,10 +192,12 @@ function activateRotation(api: ExtensionApi, say: Say): Parts | null {
     show: () => {
       rotator.show();
       poller?.show();
+      freeResets.render();
     },
     stop: () => {
       clearInterval(timer);
       clearInterval(usageTimer);
+      api.show({}, []);
     },
   };
 }
